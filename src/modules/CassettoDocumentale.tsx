@@ -9,6 +9,7 @@ import {
   Tag,
   Search,
   Link2,
+  ScanText,
 } from 'lucide-react';
 import { useAttiva, useStore } from '@/lib/store';
 
@@ -85,6 +86,19 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
+async function docToFile(doc: DocumentoArchivio): Promise<File | null> {
+  if (!doc.dataUrl) return null;
+  try {
+    const res = await fetch(doc.dataUrl);
+    const blob = await res.blob();
+    return new File([blob], doc.nome, {
+      type: doc.tipoMime || blob.type || 'application/octet-stream',
+    });
+  } catch {
+    return null;
+  }
+}
+
 export function CassettoDocumentale() {
   const { commessa } = useAttiva();
   const importaDaDocumento = useStore((s) => s.importaDaDocumento);
@@ -100,6 +114,7 @@ export function CassettoDocumentale() {
   const [isDragging, setIsDragging] = useState(false);
   const [erroreStorage, setErroreStorage] = useState<string | null>(null);
   const [esitoCollegamento, setEsitoCollegamento] = useState<string | null>(null);
+  const [estrazioneInCorsoId, setEstrazioneInCorsoId] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -127,25 +142,32 @@ export function CassettoDocumentale() {
     return <div className="p-10 text-zinc-600">Nessuna commessa attiva.</div>;
   }
 
+  const eseguiEstrazioneSuFile = async (
+    file: File,
+    categoria: CategoriaDocumento
+  ): Promise<string> => {
+    if (typeof importaDaDocumento !== 'function') {
+      return 'Archiviato nel fascicolo della commessa';
+    }
+    try {
+      const res = await importaDaDocumento(file, {
+        commessaId: commessa.id,
+        categoria,
+        modalita: 'unisci',
+      });
+      return res?.riepilogo || 'Collegato alla commessa attiva';
+    } catch {
+      return 'Archiviato nel fascicolo della commessa';
+    }
+  };
+
   const processFiles = (fileList: FileList | null) => {
     if (!fileList || fileList.length === 0) return;
 
     Array.from(fileList).forEach((file) => {
       void (async () => {
-        let collegamentoText = 'Collegato alla commessa attiva';
-        if (typeof importaDaDocumento === 'function') {
-          try {
-            const res = await importaDaDocumento(file, {
-              commessaId: commessa.id,
-              categoria: categoriaSelezionata,
-              modalita: 'unisci',
-            });
-            collegamentoText = res.riepilogo;
-            setEsitoCollegamento(`${file.name}: ${res.riepilogo}`);
-          } catch {
-            collegamentoText = 'Archiviato nel fascicolo della commessa';
-          }
-        }
+        const collegamentoText = await eseguiEstrazioneSuFile(file, categoriaSelezionata);
+        setEsitoCollegamento(`${file.name}: ${collegamentoText}`);
 
         const reader = new FileReader();
         reader.onload = () => {
@@ -172,6 +194,26 @@ export function CassettoDocumentale() {
         reader.readAsDataURL(file);
       })();
     });
+  };
+
+  const handleEstraiDocumentoEsistente = async (doc: DocumentoArchivio) => {
+    setEstrazioneInCorsoId(doc.id);
+    try {
+      const file = await docToFile(doc);
+      if (!file) {
+        const msg =
+          'Contenuto file non disponibile in memoria: ricarica il file per estrarre i dati.';
+        setEsitoCollegamento(`${doc.nome}: ${msg}`);
+        return;
+      }
+      const esito = await eseguiEstrazioneSuFile(file, doc.categoria);
+      setEsitoCollegamento(`${doc.nome}: ${esito}`);
+      setDocumenti((prev) =>
+        prev.map((item) => (item.id === doc.id ? { ...item, collegamento: esito } : item))
+      );
+    } finally {
+      setEstrazioneInCorsoId(null);
+    }
   };
 
   const aggiornaDoc = (id: string, patch: Partial<DocumentoArchivio>) => {
@@ -272,7 +314,8 @@ export function CassettoDocumentale() {
             Trascina qui i file della commessa oppure clicca per selezionarli
           </p>
           <p className="text-[11px] text-zinc-600 mt-1 font-mono">
-            PDF, DWG, DXF, XLSX, DOCX, JPG/PNG · Sincronizzati con commessa {commessa.codice}
+            PDF, DWG, DXF, XLSX, DOCX, CSV, JSON, JPG/PNG · Sincronizzati con commessa{' '}
+            {commessa.codice}
           </p>
         </div>
 
@@ -325,96 +368,109 @@ export function CassettoDocumentale() {
           </div>
         ) : (
           <div className="divide-y divide-zinc-200">
-            {documentiFiltrati.map((doc) => (
-              <div
-                key={doc.id}
-                className="py-3 flex flex-col lg:flex-row lg:items-center justify-between gap-3 text-xs"
-              >
-                <div className="flex items-start gap-2.5 min-w-0 flex-1">
-                  <FileText size={16} className="text-zinc-700 shrink-0 mt-0.5" />
-                  <div className="min-w-0 flex-1 space-y-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-semibold text-zinc-950 truncate">
-                        {doc.nome}
-                      </span>
-                      <span className="font-mono text-[10px] text-zinc-500 tabular-nums">
-                        {formatBytes(doc.dimensione)} · {doc.dataCaricamento}
-                      </span>
-                    </div>
-
-                    {doc.collegamento && (
-                      <div className="inline-flex items-center gap-1 text-[10px] font-mono text-emerald-800">
-                        <Link2 size={11} />
-                        <span>{doc.collegamento}</span>
+            {documentiFiltrati.map((doc) => {
+              const isExtracting = estrazioneInCorsoId === doc.id;
+              return (
+                <div
+                  key={doc.id}
+                  className="py-3 flex flex-col lg:flex-row lg:items-center justify-between gap-3 text-xs"
+                >
+                  <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                    <FileText size={16} className="text-zinc-700 shrink-0 mt-0.5" />
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-semibold text-zinc-950 truncate">
+                          {doc.nome}
+                        </span>
+                        <span className="font-mono text-[10px] text-zinc-500 tabular-nums">
+                          {formatBytes(doc.dimensione)} · {doc.dataCaricamento}
+                        </span>
                       </div>
-                    )}
 
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="inline-flex items-center gap-1 rounded bg-zinc-100 border border-zinc-300 px-1.5 py-0.5 text-[10px] font-mono text-zinc-800">
-                        <Tag size={10} />
-                        <select
-                          value={doc.categoria}
-                          onChange={(e) =>
-                            aggiornaDoc(doc.id, {
-                              categoria: e.target.value as CategoriaDocumento,
-                            })
-                          }
-                          className="bg-transparent focus:outline-none"
-                        >
-                          {CATEGORIE.map((c) => (
-                            <option key={c} value={c}>
-                              {c}
-                            </option>
-                          ))}
-                        </select>
-                      </span>
+                      {doc.collegamento && (
+                        <div className="inline-flex items-center gap-1 text-[10px] font-mono text-emerald-800">
+                          <Link2 size={11} />
+                          <span>{doc.collegamento}</span>
+                        </div>
+                      )}
 
-                      <input
-                        type="text"
-                        value={doc.note}
-                        onChange={(e) => aggiornaDoc(doc.id, { note: e.target.value })}
-                        placeholder="Aggiungi nota / protocollo..."
-                        className="flex-1 min-w-[180px] bg-transparent text-[11px] text-zinc-700 placeholder:text-zinc-400 focus:bg-zinc-50 focus:outline-none rounded px-1"
-                      />
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="inline-flex items-center gap-1 rounded bg-zinc-100 border border-zinc-300 px-1.5 py-0.5 text-[10px] font-mono text-zinc-800">
+                          <Tag size={10} />
+                          <select
+                            value={doc.categoria}
+                            onChange={(e) =>
+                              aggiornaDoc(doc.id, {
+                                categoria: e.target.value as CategoriaDocumento,
+                              })
+                            }
+                            className="bg-transparent focus:outline-none"
+                          >
+                            {CATEGORIE.map((c) => (
+                              <option key={c} value={c}>
+                                {c}
+                              </option>
+                            ))}
+                          </select>
+                        </span>
+
+                        <input
+                          type="text"
+                          value={doc.note}
+                          onChange={(e) => aggiornaDoc(doc.id, { note: e.target.value })}
+                          placeholder="Aggiungi nota / protocollo..."
+                          className="flex-1 min-w-[180px] bg-transparent text-[11px] text-zinc-700 placeholder:text-zinc-400 focus:bg-zinc-50 focus:outline-none rounded px-1"
+                        />
+                      </div>
                     </div>
                   </div>
-                </div>
 
-                <div className="flex items-center justify-end gap-1.5 shrink-0">
-                  {doc.dataUrl && (
-                    <>
-                      <a
-                        href={doc.dataUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        title="Anteprima"
-                        className="inline-flex items-center gap-1 rounded-lg border border-zinc-300 bg-white px-2.5 py-1 text-[11px] font-medium text-zinc-900 hover:border-zinc-950"
-                      >
-                        <Eye size={12} />
-                        <span>Apri</span>
-                      </a>
-                      <a
-                        href={doc.dataUrl}
-                        download={doc.nome}
-                        title="Scarica file"
-                        className="inline-flex items-center gap-1 rounded-lg border border-zinc-300 bg-white px-2.5 py-1 text-[11px] font-medium text-zinc-900 hover:border-zinc-950"
-                      >
-                        <Download size={12} />
-                        <span>Scarica</span>
-                      </a>
-                    </>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => rimuoviDoc(doc.id)}
-                    title="Elimina documento"
-                    className="p-1.5 rounded-lg text-zinc-400 hover:text-red-600 hover:bg-red-50 transition-colors"
-                  >
-                    <Trash2 size={14} />
-                  </button>
+                  <div className="flex flex-wrap items-center justify-end gap-1.5 shrink-0">
+                    {doc.dataUrl && (
+                      <>
+                        <button
+                          type="button"
+                          disabled={isExtracting}
+                          onClick={() => void handleEstraiDocumentoEsistente(doc)}
+                          title="Estrai vani, misure e gialli/rossi per Audit RAI e Abachi"
+                          className="inline-flex items-center gap-1 rounded-lg border border-emerald-600 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-900 hover:bg-emerald-100 disabled:opacity-50 transition-colors"
+                        >
+                          <ScanText size={12} />
+                          <span>{isExtracting ? 'Lettura...' : 'Leggi in Audit & Vani'}</span>
+                        </button>
+                        <a
+                          href={doc.dataUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          title="Anteprima"
+                          className="inline-flex items-center gap-1 rounded-lg border border-zinc-300 bg-white px-2.5 py-1 text-[11px] font-medium text-zinc-900 hover:border-zinc-950"
+                        >
+                          <Eye size={12} />
+                          <span>Apri</span>
+                        </a>
+                        <a
+                          href={doc.dataUrl}
+                          download={doc.nome}
+                          title="Scarica file"
+                          className="inline-flex items-center gap-1 rounded-lg border border-zinc-300 bg-white px-2.5 py-1 text-[11px] font-medium text-zinc-900 hover:border-zinc-950"
+                        >
+                          <Download size={12} />
+                          <span>Scarica</span>
+                        </a>
+                      </>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => rimuoviDoc(doc.id)}
+                      title="Elimina documento"
+                      className="p-1.5 rounded-lg text-zinc-400 hover:text-red-600 hover:bg-red-50 transition-colors"
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </section>

@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react';
-import { FileCheck2, Copy, Check, Download } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { FileCheck2, Copy, Check, Download, RotateCcw } from 'lucide-react';
 import { useStore, useAttiva, EMPTY_VANI, EMPTY_VOCI } from '@/lib/store';
 import type { DettagliProcedimento } from '@/modules/DueDiligence';
 
@@ -12,6 +12,8 @@ export function Bozze() {
     'Arch. Stefano — Ordine degli Architetti PPC di Roma e Provincia n. 20061'
   );
   const [committenteNome, setCommittenteNome] = useState('');
+  const [testoEditabile, setTestoEditabile] = useState('');
+  const [modificatoManualmente, setModificatoManualmente] = useState(false);
   const [copied, setCopied] = useState(false);
 
   const testoRelazione = useMemo(() => {
@@ -20,6 +22,27 @@ export function Bozze() {
       (acc, v) => acc + (Number(v.superfFinestrata) || 0),
       0
     );
+
+    const vaniGialli = vani.filter((v) => /\bgiall[oiie]?\b|demoliz|rimoz/i.test(v.nome || ''));
+    const vaniRossi = vani.filter((v) => /\bross[oiie]?\b|nuov[aoie]?|costruz|vmc/i.test(v.nome || ''));
+
+    const sintesiGialliRossi =
+      vaniGialli.length > 0 || vaniRossi.length > 0
+        ? [
+            vaniGialli.length > 0
+              ? `  * Interventi / voci in GIALLO (demolizioni / rimozioni / stato di fatto): ${vaniGialli
+                  .map((v) => `${v.nome || 'Vano'} (${(Number(v.superficie) || 0).toFixed(2)} mq)`)
+                  .join('; ')}.`
+              : null,
+            vaniRossi.length > 0
+              ? `  * Interventi / voci in ROSSO (nuove opere / modifiche / impianti): ${vaniRossi
+                  .map((v) => `${v.nome || 'Vano'} (${(Number(v.superficie) || 0).toFixed(2)} mq)`)
+                  .join('; ')}.`
+              : null,
+          ]
+            .filter(Boolean)
+            .join('\n')
+        : '  * Indicazioni Gialli/Rossi da riscontrare sugli elaborati grafici di raffronto.';
 
     const prezzoVoce = (v: (typeof voci)[number]) =>
       Number(v.prezzoUnitario ?? v.prezzo) || 0;
@@ -210,10 +233,11 @@ Ai sensi dell'art. 9-bis del D.P.R. 380/2001 e s.m.i., lo stato legittimo dell'i
 ${sezioneProcedimentoSpecifica}
 ${sezioneCartaQualita}${sezioneTutelaSoprintendenza}
 --------------------------------------------------------------------------------
-2. DESCRIZIONE DETTAGLIATA DELLE OPERE PROGETTATE
+2. DESCRIZIONE DETTAGLIATA DELLE OPERE PROGETTATE (GIALLI / ROSSI)
 --------------------------------------------------------------------------------
 L'intervento consiste nelle opere riconducibili al procedimento "${tipologiaTitolo}" così come rappresentate negli elaborati progettuali:
 - Realizzazione delle lavorazioni edilizie interne e/o esterne coerenti con il titolo abilitativo indicato e con le prescrizioni del P.R.G. e del R.E.C.
+${sintesiGialliRossi}
 - Adeguamento, integrazione o rifacimento degli impianti tecnologici (elettrico/dati, idrico-sanitario, scarichi, climatizzazione e ventilazione), eseguiti a regola d'arte da imprese abilitate ai sensi del D.M. 22 gennaio 2008, n. 37, con rilascio delle relative Dichiarazioni di Conformità (Di.Co.) a fine lavori.
 ${
   isCilaOrLibera
@@ -266,20 +290,33 @@ ${tecnicoNome.trim() || 'Tecnico abilitato'}
 `;
   }, [commessa, vani, voci, tecnicoNome, committenteNome]);
 
+  useEffect(() => {
+    setModificatoManualmente(false);
+    setTestoEditabile(testoRelazione);
+  }, [commessa?.id]);
+
+  useEffect(() => {
+    if (!modificatoManualmente) {
+      setTestoEditabile(testoRelazione);
+    }
+  }, [testoRelazione, modificatoManualmente]);
+
   if (!commessa) {
     return <div className="p-10 text-zinc-600">Nessuna commessa attiva.</div>;
   }
 
+  const testoAttuale = testoEditabile || testoRelazione;
+
   const handleCopy = async () => {
     if (navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(testoRelazione).catch(() => {});
+      await navigator.clipboard.writeText(testoAttuale).catch(() => {});
     }
     setCopied(true);
     window.setTimeout(() => setCopied(false), 2000);
   };
 
   const handleDownload = () => {
-    const blob = new Blob([testoRelazione], { type: 'text/plain;charset=utf-8' });
+    const blob = new Blob([testoAttuale], { type: 'text/plain;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
@@ -288,12 +325,17 @@ ${tecnicoNome.trim() || 'Tecnico abilitato'}
     URL.revokeObjectURL(url);
   };
 
+  const handleRigenera = () => {
+    setModificatoManualmente(false);
+    setTestoEditabile(testoRelazione);
+  };
+
   return (
     <div className="space-y-4">
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-zinc-950">
-6. Relazione Asseverata SUET Roma
+            6. Relazione Asseverata SUET Roma
           </h1>
           <p className="text-xs sm:text-sm text-zinc-700 mt-0.5">
             Bozza tecnica asseverata strutturata secondo la prassi SUET Roma Capitale e i campi
@@ -303,6 +345,16 @@ ${tecnicoNome.trim() || 'Tecnico abilitato'}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {modificatoManualmente && (
+            <button
+              type="button"
+              onClick={handleRigenera}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-950 hover:bg-amber-100 transition-colors"
+            >
+              <RotateCcw size={13} />
+              <span>Rigenera da dati</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={handleCopy}
@@ -352,11 +404,16 @@ ${tecnicoNome.trim() || 'Tecnico abilitato'}
             <FileCheck2 size={13} className="text-zinc-400" />
             Bozza_SUET_{commessa.codice}.txt
           </span>
-          <span className="text-[11px] text-zinc-400">Roma Capitale · R.T.A.</span>
+          <span className="text-[11px] text-zinc-400">
+            {modificatoManualmente ? 'Modificata manualmente · R.T.A.' : 'Roma Capitale · R.T.A.'}
+          </span>
         </div>
         <textarea
-          readOnly
-          value={testoRelazione}
+          value={testoAttuale}
+          onChange={(e) => {
+            setModificatoManualmente(true);
+            setTestoEditabile(e.target.value);
+          }}
           rows={32}
           className="w-full bg-zinc-950 p-4 text-xs font-mono text-zinc-100 leading-relaxed focus:outline-none resize-y"
         />

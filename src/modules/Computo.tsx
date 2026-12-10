@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Plus,
   Trash2,
@@ -22,7 +22,16 @@ import { esportaExcel } from '@/lib/excel';
 const fmtEuro = (n: number) =>
   new Intl.NumberFormat('it-IT', { style: 'currency', currency: 'EUR' }).format(n);
 
-const num = (v: string) => (v === '' ? 0 : Math.max(0, parseFloat(v) || 0));
+const parseDec = (v: unknown) => {
+  if (typeof v === 'number') return Number.isFinite(v) ? Math.max(0, v) : 0;
+  if (typeof v === 'string') {
+    const clean = v.replace(',', '.').trim();
+    if (!clean) return 0;
+    const n = parseFloat(clean);
+    return Number.isFinite(n) ? Math.max(0, n) : 0;
+  }
+  return 0;
+};
 
 const cellInput =
   'w-full bg-transparent px-2 py-1.5 text-[13px] text-zinc-900 focus:outline-none focus:bg-zinc-100 focus:ring-1 focus:ring-zinc-950 rounded transition-colors';
@@ -118,6 +127,21 @@ export function Computo() {
 
   const [filtroCategoria, setFiltroCategoria] = useState<string>('Tutte');
   const [exportingXlsx, setExportingXlsx] = useState<boolean>(false);
+  const [exportMsg, setExportMsg] = useState<string | null>(null);
+
+  const categorie = useMemo(
+    () => [
+      'Tutte',
+      ...Array.from(new Set(voci.map((v) => v.categoria || v.wbs || 'Opere edili'))),
+    ],
+    [voci]
+  );
+
+  useEffect(() => {
+    if (!categorie.includes(filtroCategoria)) {
+      setFiltroCategoria('Tutte');
+    }
+  }, [categorie, filtroCategoria]);
 
   const riepilogo = useMemo(() => {
     const eco = calcolaRiepilogoEconomico(voci, vani);
@@ -137,6 +161,7 @@ export function Computo() {
   }
 
   const caricaPrezzarioBase = () => {
+    setExportMsg(null);
     const nuove: VoceComputo[] = VOCI_LAZIO_PRESET.map((item, idx) => ({
       ...item,
       id: `lazio-${Date.now()}-${idx}`,
@@ -144,9 +169,11 @@ export function Computo() {
       importo: Number(((item.quantita ?? 0) * (item.prezzoUnitario ?? 0)).toFixed(2)),
     }));
     setVoci(commessa.id, nuove);
+    setFiltroCategoria('Tutte');
   };
 
   const esportaCSV = () => {
+    setExportMsg(null);
     const intestazione = [
       'Codice Prezzario',
       'Categoria',
@@ -184,6 +211,7 @@ export function Computo() {
 
   const handleEsportaExcel = async () => {
     setExportingXlsx(true);
+    setExportMsg(null);
     try {
       const result = await (esportaExcel as unknown as (
         c: typeof commessa,
@@ -208,7 +236,6 @@ export function Computo() {
         return;
       }
 
-      // Fallback locale se esportaExcel non esegue direttamente writeFile
       const wb = XLSX.utils.book_new();
       const righeComputo = voci.map((v) => {
         const q = Number(v.quantita) || 0;
@@ -240,15 +267,15 @@ export function Computo() {
       XLSX.utils.book_append_sheet(wb, wsVani, 'Abaco Vani');
 
       XLSX.writeFile(wb, fileName);
+    } catch (err: unknown) {
+      setExportMsg(
+        err instanceof Error ? err.message : 'Errore durante la generazione del file Excel.'
+      );
     } finally {
       setExportingXlsx(false);
     }
   };
 
-  const categorie = [
-    'Tutte',
-    ...Array.from(new Set(voci.map((v) => v.categoria || v.wbs || 'Opere edili'))),
-  ];
   const vociFiltrate =
     filtroCategoria === 'Tutte'
       ? voci
@@ -297,6 +324,12 @@ export function Computo() {
         </div>
       </header>
 
+      {exportMsg && (
+        <div className="rounded-xl bg-red-50 border border-red-200 px-4 py-2.5 text-xs text-red-700">
+          {exportMsg}
+        </div>
+      )}
+
       {riepilogo.eco.modalita === 'stima' && (
         <div className="rounded-xl bg-amber-50 border border-amber-300 px-4 py-3 text-xs text-amber-950 flex items-start gap-2.5">
           <Info size={15} className="text-amber-700 shrink-0 mt-0.5" />
@@ -310,7 +343,6 @@ export function Computo() {
         </div>
       )}
 
-      {/* Riepilogo sintetico */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         <div className="rounded-xl bg-zinc-950 text-white border border-zinc-800 p-4">
           <span className="text-[10px] font-mono uppercase tracking-wider text-zinc-400">
@@ -345,7 +377,6 @@ export function Computo() {
         </div>
       </div>
 
-      {/* Filtri categoria */}
       {voci.length > 0 && (
         <div className="flex flex-wrap gap-1.5">
           {categorie.map((cat) => (
@@ -365,7 +396,6 @@ export function Computo() {
         </div>
       )}
 
-      {/* Tabella editabile */}
       <div className="bg-white rounded-xl border border-zinc-300 shadow-xs overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-[13px]">
@@ -428,7 +458,9 @@ export function Computo() {
                         className={`${cellInput} text-right tabular-nums`}
                         value={voce.quantita ?? ''}
                         onChange={(e) =>
-                          aggiornaVoce(commessa.id, voce.id, { quantita: num(e.target.value) })
+                          aggiornaVoce(commessa.id, voce.id, {
+                            quantita: parseDec(e.target.value),
+                          })
                         }
                       />
                     </td>
@@ -441,7 +473,7 @@ export function Computo() {
                         value={voce.prezzoUnitario ?? voce.prezzo ?? ''}
                         onChange={(e) =>
                           aggiornaVoce(commessa.id, voce.id, {
-                            prezzoUnitario: num(e.target.value),
+                            prezzoUnitario: parseDec(e.target.value),
                           })
                         }
                       />

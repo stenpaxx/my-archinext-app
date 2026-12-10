@@ -45,6 +45,11 @@ export interface VoceComputo {
   sicurezza?: boolean;
 }
 
+export interface EsitoImportDocumento {
+  riepilogo: string;
+  vaniEstratti: number;
+}
+
 export const EMPTY_VANI: Vano[] = [];
 export const EMPTY_VOCI: VoceComputo[] = [];
 
@@ -58,6 +63,14 @@ interface AppState {
   creaCommessa: (payload: { titolo: string; indirizzo?: string }) => void;
   aggiornaCommessa: (id: string, patch: Partial<Commessa>) => void;
   toggleStep: (commessaId: string, stepIndex: number) => void;
+  aggiungiVano: (commessaId: string) => void;
+  aggiornaVano: (commessaId: string, vanoId: string, patch: Partial<Vano>) => void;
+  eliminaVano: (commessaId: string, vanoId: string) => void;
+  setVani: (commessaId: string, vani: Vano[]) => void;
+  importaDaDocumento: (
+    file: File,
+    opts: { commessaId: string; categoria: string; modalita: 'unisci' | 'sostituisci' }
+  ) => Promise<EsitoImportDocumento>;
   aggiungiVoce: (commessaId: string) => void;
   aggiornaVoce: (commessaId: string, voceId: string, patch: Partial<VoceComputo>) => void;
   eliminaVoce: (commessaId: string, voceId: string) => void;
@@ -88,6 +101,119 @@ const INITIAL_COMMESSE: Commessa[] = [
     vincoloSoprintendenza: false,
   },
 ];
+
+function estraiVaniDaTesto(rawText: string, fileName: string): Vano[] {
+  const baseTag = fileName.replace(/\.[^.]+$/, '');
+
+  // 1. Formato JSON (array di vani o oggetto con { vani: [...] })
+  try {
+    const parsed = JSON.parse(rawText) as unknown;
+    const rawList = Array.isArray(parsed)
+      ? parsed
+      : Array.isArray((parsed as { vani?: unknown[] })?.vani)
+        ? (parsed as { vani: unknown[] }).vani
+        : [];
+
+    if (rawList.length > 0) {
+      return rawList
+        .map((item, idx) => {
+          if (!item || typeof item !== 'object') return null;
+          const r = item as Record<string, unknown>;
+          const sup = Number(r.superficie ?? r.mq ?? r.area ?? r.superficie_mq) || 0;
+          const fin =
+            Number(
+              r.superfFinestrata ??
+                r.finestrata ??
+                r.finestre ??
+                r.superficie_finestrata_mq
+            ) || 0;
+          const h = Number(r.altezzaMedia ?? r.altezza ?? r.h ?? r.altezza_m) || 2.7;
+          const stato = String(r.stato ?? r.gialliRossi ?? '').trim();
+          const nomeBase = String(r.nome ?? r.vano ?? r.locale ?? `Vano ${idx + 1}`);
+          const nome = stato ? `${nomeBase} (${stato})` : nomeBase;
+
+          if (sup <= 0 && !r.nome && !r.vano && !r.locale) return null;
+
+          return {
+            id: `doc-${Date.now()}-${idx}`,
+            nome,
+            destinazione: String(r.destinazione ?? r.uso ?? 'Soggiorno / Pranzo'),
+            superficie: sup,
+            superfFinestrata: fin,
+            altezzaMedia: h,
+            vmc: Boolean(r.vmc),
+          } satisfies Vano;
+        })
+        .filter((v): v is Vano => v !== null);
+    }
+  } catch {
+    // Non è JSON, prosegue con parsing tabellare / testuale
+  }
+
+  // 2. Formato CSV / TSV / righe separate da ; , | o tab
+  const lines = rawText
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  const vaniCsv: Vano[] = [];
+  lines.forEach((line, idx) => {
+    const lowerLine = line.toLowerCase();
+    if (idx === 0 && (lowerLine.includes('superficie') || lowerLine.includes('mq'))) {
+      return;
+    }
+    const cols = line.split(/[;,|\t]/).map((c) => c.trim());
+    if (cols.length >= 2) {
+      const sup = parseFloat((cols[1] ?? '').replace(',', '.'));
+      if (Number.isFinite(sup) && sup > 0) {
+        const h = parseFloat((cols[2] ?? '2.7').replace(',', '.'));
+        const fin = parseFloat((cols[3] ?? '0').replace(',', '.'));
+        const dest = cols[4] || 'Soggiorno / Pranzo';
+        const notaGr = cols[5] ? ` [${cols[5]}]` : '';
+        vaniCsv.push({
+          id: `csv-${Date.now()}-${idx}`,
+          nome: `${cols[0] || `Vano ${idx + 1}`}${notaGr}`,
+          destinazione: dest,
+          superficie: sup,
+          superfFinestrata: Number.isFinite(fin) ? Math.max(0, fin) : 0,
+          altezzaMedia: Number.isFinite(h) && h > 0 ? h : 2.7,
+          vmc: lowerLine.includes('vmc'),
+        });
+      }
+    }
+  });
+
+  if (vaniCsv.length > 0) return vaniCsv;
+
+  // 3. Fallback su DXF o testi con indicazioni di mq / gialli-rossi
+  const mqMatches = Array.from(rawText.matchAll(/(\d+(?:[.,]\d+)?)\s*(?:mq|m2|m²)/gi));
+  if (mqMatches.length > 0) {
+    return mqMatches.slice(0, 20).map((m, idx) => {
+      const sup = parseFloat((m[1] ?? '0').replace(',', '.')) || 0;
+      const haGiallo = /\b(giallo|gialli|demoliz)\b/i.test(rawText);
+      const haRosso = /\b(rosso|rossi|costruz|nuovo)\b/i.test(rawText);
+      const tagGr =
+        haGiallo && haRosso
+          ? 'Gialli/Rossi'
+          : haGiallo
+            ? 'Gialli'
+            : haRosso
+              ? 'Rossi'
+              : baseTag;
+      return {
+        id: `dxf-${Date.now()}-${idx}`,
+        nome: `Ambiente ${idx + 1} (${tagGr})`,
+        destinazione: 'Soggiorno / Pranzo',
+        superficie: sup,
+        superfFinestrata: 0,
+        altezzaMedia: 2.7,
+        vmc: false,
+      };
+    });
+  }
+
+  return [];
+}
 
 export const useStore = create<AppState>()(
   persist(
@@ -150,6 +276,94 @@ export const useStore = create<AppState>()(
             },
           };
         }),
+
+      aggiungiVano: (commessaId) =>
+        set((state) => {
+          const list = state.vani[commessaId] ?? [];
+          const nuovo: Vano = {
+            id: `vano-${Date.now()}-${list.length + 1}`,
+            nome: `Vano ${list.length + 1}`,
+            destinazione: 'Soggiorno / Pranzo',
+            superficie: 0,
+            superfFinestrata: 0,
+            altezzaMedia: 2.7,
+            vmc: false,
+          };
+          return {
+            vani: {
+              ...state.vani,
+              [commessaId]: [...list, nuovo],
+            },
+          };
+        }),
+
+      aggiornaVano: (commessaId, vanoId, patch) =>
+        set((state) => {
+          const list = state.vani[commessaId] ?? [];
+          return {
+            vani: {
+              ...state.vani,
+              [commessaId]: list.map((v) => (v.id === vanoId ? { ...v, ...patch } : v)),
+            },
+          };
+        }),
+
+      eliminaVano: (commessaId, vanoId) =>
+        set((state) => {
+          const list = state.vani[commessaId] ?? [];
+          return {
+            vani: {
+              ...state.vani,
+              [commessaId]: list.filter((v) => v.id !== vanoId),
+            },
+          };
+        }),
+
+      setVani: (commessaId, vani) =>
+        set((state) => ({
+          vani: {
+            ...state.vani,
+            [commessaId]: vani,
+          },
+        })),
+
+      importaDaDocumento: async (file, { commessaId, modalita }) => {
+        const lower = file.name.toLowerCase();
+        const isTextLike =
+          lower.endsWith('.json') ||
+          lower.endsWith('.csv') ||
+          lower.endsWith('.tsv') ||
+          lower.endsWith('.txt') ||
+          lower.endsWith('.dxf');
+
+        let estratti: Vano[] = [];
+        if (isTextLike) {
+          const rawText = await file.text();
+          estratti = estraiVaniDaTesto(rawText, file.name);
+        }
+
+        if (estratti.length > 0) {
+          set((state) => {
+            const attuali = state.vani[commessaId] ?? [];
+            const prossimi = modalita === 'sostituisci' ? estratti : [...attuali, ...estratti];
+            return {
+              vani: {
+                ...state.vani,
+                [commessaId]: prossimi,
+              },
+            };
+          });
+          return {
+            riepilogo: `Caricati ${estratti.length} vani in Audit & RAI e Abachi`,
+            vaniEstratti: estratti.length,
+          };
+        }
+
+        return {
+          riepilogo: 'File archiviato nel fascicolo (nessun dato tabellare/testuale rilevato)',
+          vaniEstratti: 0,
+        };
+      },
 
       aggiungiVoce: (commessaId) =>
         set((state) => {
