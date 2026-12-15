@@ -1,188 +1,391 @@
-export interface VoceComputo {
-  id: string;
-  codice: string;
-  codicePrezzario?: string;
-  descrizione: string;
-  categoria: string;
-  wbs?: string;
-  unitaMisura: string;
-  um?: string;
-  quantita: number;
-  prezzoUnitario: number;
-  oneriSicurezza?: number;
-  sicurezza?: boolean;
+export interface VincoloDettaglio {
+  tipo?: string;
+  descrizione?: string;
+  riferimento?: string;
+  attivo?: boolean;
+  [key: string]: unknown;
 }
 
-export interface DettagliProcedimento {
-  ambitoCartaQualita?: string;
-  prescrizioniCartaQualita?: string;
-  tipoTutelaBeniCulturali?: string;
-  attoSoprintendenza?: string;
-  prescrizioniTutela?: string;
-  impresaEsecutrice?: string;
-  coordinatoreSicurezza?: string;
-  titoloLegittimante?: string;
-  aggiornamentoCatastale?: string;
-  unitaRisultanti?: string;
-  requisitiUnitaFrazionate?: string;
-  oneriFrazionamento?: string;
-  sulVolumeProgetto?: string;
-  contributoCostruzione?: string;
-  invarianzaIdraulica?: string;
-  opereStrutturali?: string;
-  variazioneSagomaProspetti?: string;
-  [chiave: string]: unknown;
+export interface VoceComputo {
+  id: string;
+  commessaId?: string;
+  codice: string;
+  descrizione: string;
+  unitaMisura: string;
+  quantita: number;
+  prezzoUnitario: number;
+  importo: number;
+  wbs?: string;
+  sicurezza?: boolean;
+  [key: string]: unknown;
+}
+
+export interface Vano {
+  id: string;
+  commessaId?: string;
+  nome: string;
+  destinazioneUso: string;
+  superficieMq: number;
+  altezzaMediaM: number;
+  volumeMc: number;
+  superficieFinestrataMq: number;
+  raiCalcolato: number;
+  raiMinimo: number;
+  conformeRai: boolean;
+  note?: string;
+  [key: string]: unknown;
 }
 
 export interface VerificaRAI {
   id: string;
+  commessaId?: string;
+  vanoId?: string;
   nomeVano: string;
-  destinazione: string;
-  superficieUtile: number;
-  superficieFinestrata: number;
-  altezzaMedia: number;
-  conforme: boolean;
+  superficieMq: number;
+  superficieFinestrataMq: number;
+  rai: number;
+  raiRichiesto: number;
+  esito: 'conforme' | 'non_conforme' | 'verifica' | string;
   note?: string;
+  [key: string]: unknown;
 }
 
 export interface Commessa {
   id: string;
-  codiceCommessa: string;
   codice?: string;
+  codiceCommessa?: string;
   titolo: string;
-  committente: string;
-  indirizzo: string;
-  municipio: string;
-  foglio: string;
-  particella: string;
-  subalterno: string;
-  categoriaCatastale: string;
-  zonaNTC: string;
-  vincoloSoprintendenza?: boolean;
-  dettagliProcedimento?: DettagliProcedimento;
-  stato: string;
-  verificheRAI: VerificaRAI[];
+  indirizzo?: string;
+  comune?: string;
+  tipologia?: string;
+  stato?: string;
+  vincoli: string[];
+  dettagli: VincoloDettaglio[];
   vociComputo: VoceComputo[];
+  vani: Vano[];
+  verificheRai: VerificaRAI[];
+  updatedAt: string;
+  [key: string]: unknown;
 }
 
-export interface VoceComputoInput {
-  id?: string;
-  codice?: string;
-  codicePrezzario?: string;
-  descrizione?: string;
-  categoria?: string;
-  wbs?: string;
-  categoria_wbs?: string;
-  unitaMisura?: string;
-  um?: string;
-  unita_misura?: string;
-  quantita?: number | string;
-  prezzoUnitario?: number | string;
-  prezzo?: number | string;
-  prezzo_unitario?: number | string;
-  oneriSicurezza?: number | string;
-  sicurezza?: boolean;
-  is_sicurezza_non_ribassabile?: boolean;
-}
-
-function toSafeNumber(val: unknown, fallback = 0): number {
-  if (typeof val === 'number') {
-    return Number.isFinite(val) ? val : fallback;
+export function toNumberSafe(valore: unknown, fallback = 0): number {
+  if (typeof valore === 'number') {
+    return Number.isFinite(valore) ? valore : fallback;
   }
-  if (typeof val === 'string') {
-    const trimmed = val.trim();
-    if (!trimmed) return fallback;
-    const normalized = trimmed
-      .replace(/€/g, '')
+  if (typeof valore === 'string') {
+    const pulito = valore
+      .trim()
       .replace(/\s+/g, '')
-      .replace(/\.(?=\d{3}(?:,|$))/g, '')
-      .replace(',', '.');
-    const parsed = Number(normalized);
+      .replace(/€/g, '')
+      .replace(/m²/gi, '')
+      .replace(/mq/gi, '');
+    if (!pulito) return fallback;
+    const normalizzato =
+      pulito.includes(',') && pulito.includes('.')
+        ? pulito.replace(/\./g, '').replace(',', '.')
+        : pulito.replace(',', '.');
+    const parsed = Number(normalizzato);
     return Number.isFinite(parsed) ? parsed : fallback;
   }
   return fallback;
 }
 
-export function normalizzaVoceComputo(raw: VoceComputoInput): VoceComputo {
-  const codice = raw.codice ?? raw.codicePrezzario ?? 'N/D';
-  const categoria = raw.categoria ?? raw.wbs ?? raw.categoria_wbs ?? 'Opere Edili';
-  const unitaMisura = raw.unitaMisura ?? raw.um ?? raw.unita_misura ?? 'cad';
-  const prezzoUnitario = toSafeNumber(
-    raw.prezzoUnitario ?? raw.prezzo ?? raw.prezzo_unitario,
-    0
-  );
-  const quantita = toSafeNumber(raw.quantita, 0);
-  const oneriSicurezza = toSafeNumber(raw.oneriSicurezza, 0);
-  const sicurezza = Boolean(
-    raw.sicurezza ?? raw.is_sicurezza_non_ribassabile ?? oneriSicurezza > 0
-  );
+export function deserializzaVincoliEDettagli(input: unknown): {
+  vincoli: string[];
+  dettagli: VincoloDettaglio[];
+} {
+  let raw = input;
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed) return { vincoli: [], dettagli: [] };
+    try {
+      raw = JSON.parse(trimmed) as unknown;
+    } catch {
+      const parti = trimmed
+        .split(/[;,|\n]+/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      return {
+        vincoli: parti,
+        dettagli: parti.map((testo) => ({ descrizione: testo, attivo: true })),
+      };
+    }
+  }
+
+  if (Array.isArray(raw)) {
+    const vincoli: string[] = [];
+    const dettagli: VincoloDettaglio[] = [];
+
+    for (const item of raw) {
+      if (typeof item === 'string') {
+        const testo = item.trim();
+        if (testo) {
+          vincoli.push(testo);
+          dettagli.push({ descrizione: testo, attivo: true });
+        }
+      } else if (item && typeof item === 'object') {
+        const obj = item as VincoloDettaglio;
+        const label =
+          typeof obj.descrizione === 'string' && obj.descrizione.trim()
+            ? obj.descrizione.trim()
+            : typeof obj.tipo === 'string' && obj.tipo.trim()
+              ? obj.tipo.trim()
+              : typeof obj.riferimento === 'string' && obj.riferimento.trim()
+                ? obj.riferimento.trim()
+                : '';
+        if (label) {
+          vincoli.push(label);
+        }
+        dettagli.push({
+          ...obj,
+          descrizione: label || obj.descrizione,
+          attivo: typeof obj.attivo === 'boolean' ? obj.attivo : true,
+        });
+      }
+    }
+
+    return { vincoli, dettagli };
+  }
+
+  if (raw && typeof raw === 'object') {
+    const obj = raw as Record<string, unknown>;
+    const vincoli: string[] = [];
+    const dettagli: VincoloDettaglio[] = [];
+
+    for (const [chiave, valore] of Object.entries(obj)) {
+      if (valore === true) {
+        vincoli.push(chiave);
+        dettagli.push({ tipo: chiave, descrizione: chiave, attivo: true });
+      } else if (typeof valore === 'string' && valore.trim()) {
+        const testo = `${chiave}: ${valore.trim()}`;
+        vincoli.push(testo);
+        dettagli.push({
+          tipo: chiave,
+          descrizione: valore.trim(),
+          riferimento: valore.trim(),
+          attivo: true,
+        });
+      } else if (valore && typeof valore === 'object') {
+        const sub = deserializzaVincoliEDettagli(valore);
+        vincoli.push(...sub.vincoli);
+        dettagli.push(...sub.dettagli);
+      }
+    }
+
+    return { vincoli, dettagli };
+  }
+
+  return { vincoli: [], dettagli: [] };
+}
+
+export function serializzaVincoliEDettagli(
+  vincoliInput?: ReadonlyArray<string>,
+  dettagliInput?: ReadonlyArray<VincoloDettaglio>
+): {
+  vincoli: string[];
+  dettagli: VincoloDettaglio[];
+  dettagliJson: string;
+} {
+  const { vincoli: vFromDettagli, dettagli: dNormalizzati } =
+    deserializzaVincoliEDettagli(dettagliInput ?? []);
+
+  const vEspliciti = Array.isArray(vincoliInput)
+    ? vincoliInput
+        .map((v) => (typeof v === 'string' ? v.trim() : String(v ?? '').trim()))
+        .filter(Boolean)
+    : [];
+
+  const vincoli = Array.from(new Set([...vEspliciti, ...vFromDettagli]));
+  const dettagli =
+    dNormalizzati.length > 0
+      ? dNormalizzati
+      : vincoli.map((testo) => ({ descrizione: testo, attivo: true }));
 
   return {
-    id: raw.id ?? `vc-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    vincoli,
+    dettagli,
+    dettagliJson: JSON.stringify(dettagli),
+  };
+}
+
+export function normalizzaVoceComputo(
+  input: Partial<VoceComputo> & { id?: string } = {}
+): VoceComputo {
+  const dato = (input && typeof input === 'object' ? input : {}) as Record<
+    string,
+    unknown
+  >;
+
+  const quantita = toNumberSafe(
+    dato.quantita ?? dato.qta ?? dato.qty ?? dato.misura,
+    0
+  );
+  const prezzoUnitario = toNumberSafe(
+    dato.prezzoUnitario ?? dato.prezzo_unitario ?? dato.prezzo ?? dato.tariffa,
+    0
+  );
+  const importoEsplicito =
+    dato.importo !== undefined && dato.importo !== null && dato.importo !== ''
+      ? toNumberSafe(dato.importo, NaN)
+      : NaN;
+
+  const importoCalcolato = Number((quantita * prezzoUnitario).toFixed(2));
+  const importo = Number.isFinite(importoEsplicito)
+    ? Number(importoEsplicito.toFixed(2))
+    : importoCalcolato;
+
+  const id =
+    typeof dato.id === 'string' && dato.id.trim().length > 0
+      ? dato.id.trim()
+      : `voce_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+
+  const codice =
+    typeof dato.codice === 'string' && dato.codice.trim().length > 0
+      ? dato.codice.trim()
+      : typeof dato.articolo === 'string' && dato.articolo.trim().length > 0
+        ? dato.articolo.trim()
+        : 'VOCE';
+
+  const descrizione =
+    typeof dato.descrizione === 'string' && dato.descrizione.trim().length > 0
+      ? dato.descrizione.trim()
+      : typeof dato.titolo === 'string' && dato.titolo.trim().length > 0
+        ? dato.titolo.trim()
+        : 'Voce senza descrizione';
+
+  const unitaMisura =
+    typeof dato.unitaMisura === 'string' && dato.unitaMisura.trim().length > 0
+      ? dato.unitaMisura.trim()
+      : typeof dato.unita_misura === 'string' && dato.unita_misura.trim().length > 0
+        ? dato.unita_misura.trim()
+        : typeof dato.um === 'string' && dato.um.trim().length > 0
+          ? dato.um.trim()
+          : 'a corpo';
+
+  const wbs =
+    typeof dato.wbs === 'string' && dato.wbs.trim().length > 0
+      ? dato.wbs.trim()
+      : typeof dato.categoria === 'string' && dato.categoria.trim().length > 0
+        ? dato.categoria.trim()
+        : 'GENERALE';
+
+  const sicurezza =
+    typeof dato.sicurezza === 'boolean'
+      ? dato.sicurezza
+      : Boolean(dato.oneriSicurezza ?? dato.oneri_sicurezza ?? false);
+
+  return {
+    ...dato,
+    id,
+    commessaId:
+      typeof dato.commessaId === 'string' ? dato.commessaId : undefined,
     codice,
-    codicePrezzario: raw.codicePrezzario ?? codice,
-    descrizione: raw.descrizione ?? '',
-    categoria,
-    wbs: categoria,
+    descrizione,
     unitaMisura,
-    um: unitaMisura,
     quantita,
     prezzoUnitario,
-    oneriSicurezza,
+    importo,
+    wbs,
     sicurezza,
   };
 }
 
-export function serializzaVincoliEDettagli(
-  vincoloSoprintendenza: boolean,
-  dettagli?: DettagliProcedimento
-): string {
-  return JSON.stringify({
-    vincoloSoprintendenza,
-    nota: vincoloSoprintendenza ? 'Vincolo D.Lgs 42/2004' : '',
-    dettagliProcedimento: dettagli ?? {},
-  });
-}
+export function normalizzaVano(
+  input: Partial<Vano> & { id?: string } = {}
+): Vano {
+  const dato = (input && typeof input === 'object' ? input : {}) as Record<
+    string,
+    unknown
+  >;
 
-export function deserializzaVincoliEDettagli(rawNote: unknown): {
-  vincoloSoprintendenza: boolean;
-  dettagliProcedimento?: DettagliProcedimento;
-} {
-  if (!rawNote) {
-    return { vincoloSoprintendenza: false };
-  }
+  const superficieMq = toNumberSafe(
+    dato.superficieMq ?? dato.superficie_mq ?? dato.superficie ?? dato.mq ?? dato.area,
+    0
+  );
+  const altezzaMediaM = toNumberSafe(
+    dato.altezzaMediaM ??
+      dato.altezza_media_m ??
+      dato.altezzaMedia ??
+      dato.altezza_media ??
+      dato.altezza ??
+      dato.hMedia,
+    2.7
+  );
+  const volumeEsplicito =
+    dato.volumeMc !== undefined && dato.volumeMc !== null && dato.volumeMc !== ''
+      ? toNumberSafe(dato.volumeMc, NaN)
+      : dato.volume_mc !== undefined && dato.volume_mc !== null && dato.volume_mc !== ''
+        ? toNumberSafe(dato.volume_mc, NaN)
+        : NaN;
 
-  if (typeof rawNote === 'string') {
-    const trimmed = rawNote.trim();
-    if (!trimmed) {
-      return { vincoloSoprintendenza: false };
-    }
-    if (trimmed.startsWith('{')) {
-      try {
-        const parsed = JSON.parse(trimmed) as Record<string, unknown>;
-        return {
-          vincoloSoprintendenza: Boolean(parsed.vincoloSoprintendenza),
-          dettagliProcedimento:
-            (parsed.dettagliProcedimento as DettagliProcedimento | undefined) ?? undefined,
-        };
-      } catch {
-        // Fallback testuale
-      }
-    }
-    const nonVincolato = /^(nessun vincolo|no\b|assente\b)/i.test(trimmed);
-    return {
-      vincoloSoprintendenza: !nonVincolato,
-    };
-  }
+  const volumeMc = Number.isFinite(volumeEsplicito)
+    ? Number(volumeEsplicito.toFixed(2))
+    : Number((superficieMq * altezzaMediaM).toFixed(2));
 
-  if (typeof rawNote === 'object') {
-    const obj = rawNote as Record<string, unknown>;
-    return {
-      vincoloSoprintendenza: Boolean(obj.vincoloSoprintendenza),
-      dettagliProcedimento:
-        (obj.dettagliProcedimento as DettagliProcedimento | undefined) ?? undefined,
-    };
-  }
+  const superficieFinestrataMq = toNumberSafe(
+    dato.superficieFinestrataMq ??
+      dato.superficie_finestrata_mq ??
+      dato.superficieFinestrata ??
+      dato.finestreMq ??
+      dato.infissiMq,
+    0
+  );
 
-  return { vincoloSoprintendenza: false };
+  const raiMinimo = toNumberSafe(
+    dato.raiMinimo ?? dato.rai_minimo ?? dato.raiRichiesto ?? dato.rai_richiesto,
+    0.125
+  );
+
+  const raiCalcolato =
+    superficieMq > 0
+      ? Number((superficieFinestrataMq / superficieMq).toFixed(4))
+      : 0;
+
+  const conformeRai =
+    typeof dato.conformeRai === 'boolean'
+      ? dato.conformeRai
+      : raiCalcolato >= raiMinimo;
+
+  const id =
+    typeof dato.id === 'string' && dato.id.trim().length > 0
+      ? dato.id.trim()
+      : `vano_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+
+  const nome =
+    typeof dato.nome === 'string' && dato.nome.trim().length > 0
+      ? dato.nome.trim()
+      : typeof dato.titolo === 'string' && dato.titolo.trim().length > 0
+        ? dato.titolo.trim()
+        : typeof dato.denominazione === 'string' &&
+            dato.denominazione.trim().length > 0
+          ? dato.denominazione.trim()
+          : 'Vano';
+
+  const destinazioneUso =
+    typeof dato.destinazioneUso === 'string' &&
+    dato.destinazioneUso.trim().length > 0
+      ? dato.destinazioneUso.trim()
+      : typeof dato.destinazione_uso === 'string' &&
+          dato.destinazione_uso.trim().length > 0
+        ? dato.destinazione_uso.trim()
+        : typeof dato.uso === 'string' && dato.uso.trim().length > 0
+          ? dato.uso.trim()
+          : 'Residenziale';
+
+  return {
+    ...dato,
+    id,
+    commessaId:
+      typeof dato.commessaId === 'string' ? dato.commessaId : undefined,
+    nome,
+    destinazioneUso,
+    superficieMq,
+    altezzaMediaM,
+    volumeMc,
+    superficieFinestrataMq,
+    raiCalcolato,
+    raiMinimo,
+    conformeRai,
+    note: typeof dato.note === 'string' ? dato.note : undefined,
+  };
 }

@@ -1,70 +1,102 @@
-import type { Vano, VoceComputo } from './types';
+import {
+  normalizzaVoceComputo,
+  normalizzaVano,
+  toNumberSafe,
+  type VoceComputo,
+  type Vano,
+} from './normalizers';
 
 export interface RiepilogoEconomico {
-  modalita: 'computo' | 'stima' | 'vuoto';
-  superficieTotale: number;
-  importoLavori: number;
-  oneriSicurezza: number;
-  totaleGenerale: number;
+  totaleLavori: number;
+  totaleSicurezza: number;
+  totaleComputo: number;
+  totaleComplessivo: number;
+  superficieTotaleMq: number;
   numeroVoci: number;
+  numeroVani: number;
+  stimatoParametrico: boolean;
 }
 
-const PARAMETRO_LAVORI_MQ = 280; // €/mq stima preliminare ristrutturazione leggera/media
-const PARAMETRO_SICUREZZA_MQ = 25; // €/mq stima preliminare oneri sicurezza
+export const TARIFFA_LAVORI_MQ_DEFAULT = 280;
+export const TARIFFA_SICUREZZA_MQ_DEFAULT = 25;
 
 export function calcolaRiepilogoEconomico(
-  voci: VoceComputo[] = [],
-  vani: Vano[] = []
+  vociRaw: ReadonlyArray<Partial<VoceComputo>> = [],
+  vaniRaw: ReadonlyArray<Partial<Vano>> = [],
+  options?: {
+    tariffaLavoriMq?: number;
+    tariffaSicurezzaMq?: number;
+  }
 ): RiepilogoEconomico {
-  const superficieTotale = vani.reduce((acc, v) => acc + (Number(v.superficie) || 0), 0);
+  const tariffaLavoriMq = toNumberSafe(
+    options?.tariffaLavoriMq,
+    TARIFFA_LAVORI_MQ_DEFAULT
+  );
+  const tariffaSicurezzaMq = toNumberSafe(
+    options?.tariffaSicurezzaMq,
+    TARIFFA_SICUREZZA_MQ_DEFAULT
+  );
 
-  if (voci.length > 0) {
-    let importoLavori = 0;
-    let oneriSicurezza = 0;
+  const voci = (Array.isArray(vociRaw) ? vociRaw : []).map((v) =>
+    normalizzaVoceComputo(v)
+  );
+  const vani = (Array.isArray(vaniRaw) ? vaniRaw : []).map((vn) =>
+    normalizzaVano(vn)
+  );
 
-    for (const vc of voci) {
-      const q = Number(vc.quantita) || 0;
-      const p = Number(vc.prezzoUnitario ?? vc.prezzo) || 0;
-      const tot = q * p;
-      const isSicurezza = Boolean(vc.oneriSicurezza ?? vc.sicurezza);
+  const superficieTotaleMq = Number(
+    vani.reduce((acc, vn) => acc + vn.superficieMq, 0).toFixed(2)
+  );
 
-      if (isSicurezza) {
-        oneriSicurezza += tot;
-      } else {
-        importoLavori += tot;
-      }
+  let totaleLavori = 0;
+  let totaleSicurezza = 0;
+
+  for (const voce of voci) {
+    if (voce.sicurezza) {
+      totaleSicurezza += voce.importo;
+    } else {
+      totaleLavori += voce.importo;
     }
-
-    return {
-      modalita: 'computo',
-      superficieTotale,
-      importoLavori,
-      oneriSicurezza,
-      totaleGenerale: importoLavori + oneriSicurezza,
-      numeroVoci: voci.length,
-    };
   }
 
-  if (superficieTotale > 0) {
-    const importoLavori = superficieTotale * PARAMETRO_LAVORI_MQ;
-    const oneriSicurezza = superficieTotale * PARAMETRO_SICUREZZA_MQ;
+  totaleLavori = Number(totaleLavori.toFixed(2));
+  totaleSicurezza = Number(totaleSicurezza.toFixed(2));
+  const totaleComputo = Number((totaleLavori + totaleSicurezza).toFixed(2));
 
-    return {
-      modalita: 'stima',
-      superficieTotale,
-      importoLavori,
-      oneriSicurezza,
-      totaleGenerale: importoLavori + oneriSicurezza,
-      numeroVoci: 0,
-    };
+  let stimatoParametrico = false;
+  let totaleComplessivo = totaleComputo;
+
+  if (voci.length === 0 && superficieTotaleMq > 0) {
+    stimatoParametrico = true;
+    const lavoriStimati = Number(
+      (superficieTotaleMq * tariffaLavoriMq).toFixed(2)
+    );
+    const sicurezzaStimata = Number(
+      (superficieTotaleMq * tariffaSicurezzaMq).toFixed(2)
+    );
+    totaleLavori = lavoriStimati;
+    totaleSicurezza = sicurezzaStimata;
+    totaleComplessivo = Number((lavoriStimati + sicurezzaStimata).toFixed(2));
   }
 
   return {
-    modalita: 'vuoto',
-    superficieTotale: 0,
-    importoLavori: 0,
-    oneriSicurezza: 0,
-    totaleGenerale: 0,
-    numeroVoci: 0,
+    totaleLavori,
+    totaleSicurezza,
+    totaleComputo,
+    totaleComplessivo,
+    superficieTotaleMq,
+    numeroVoci: voci.length,
+    numeroVani: vani.length,
+    stimatoParametrico,
   };
+}
+
+export function formattaEuro(valore: number): string {
+  const sicuro = Number.isFinite(valore) ? valore : 0;
+  return new Intl.NumberFormat('it-IT', {
+    style: 'currency',
+    currency: 'EUR',
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(sicuro);
 }
