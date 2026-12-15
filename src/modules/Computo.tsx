@@ -1,536 +1,643 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
-  Plus,
-  Trash2,
   Calculator,
-  Download,
-  FileSpreadsheet,
+  Plus,
   Sparkles,
-  Info,
+  Download,
+  Trash2,
+  Search,
 } from 'lucide-react';
-import * as XLSX from 'xlsx';
-import {
-  useStore,
-  useAttiva,
-  EMPTY_VOCI,
-  EMPTY_VANI,
-  type VoceComputo,
-} from '@/lib/store';
-import { calcolaRiepilogoEconomico } from '@/lib/economia';
-import { esportaExcel } from '@/lib/excel';
+import { useAttiva, useStore } from '@/lib/store';
+import { normalizzaVoceComputo, type VoceComputo } from '@/lib/normalizers';
 
-const fmtEuro = (n: number) =>
-  new Intl.NumberFormat('it-IT', { style: 'currency', currency: 'EUR' }).format(n);
+const VOCI_PREZZARIO_LAZIO: Array<{
+  codice: string;
+  categoria: string;
+  descrizione: string;
+  um: string;
+  quantita: number;
+  prezzoUnitario: number;
+  sicurezza?: boolean;
+}> = [
+  {
+    codice: 'RM23_A01.01.001',
+    categoria: 'Demolizioni e Rimozioni',
+    descrizione: 'Demolizione di tavolato o tramezzatura in laterizio forato fino a spessore 12 cm',
+    um: 'mq',
+    quantita: 10,
+    prezzoUnitario: 18.5,
+  },
+  {
+    codice: 'RM23_A01.02.004',
+    categoria: 'Demolizioni e Rimozioni',
+    descrizione: 'Rimozione di pavimentazione interna in ceramica, gres o marmetta con recupero',
+    um: 'mq',
+    quantita: 25,
+    prezzoUnitario: 14.2,
+  },
+  {
+    codice: 'RM23_B02.01.002',
+    categoria: 'Opere Murarie',
+    descrizione: 'Realizzazione di tramezza in blocchi di laterizio forato spessore 8 cm con malta',
+    um: 'mq',
+    quantita: 12,
+    prezzoUnitario: 36.8,
+  },
+  {
+    codice: 'RM23_C03.01.005',
+    categoria: 'Pavimenti e Rivestimenti',
+    descrizione: 'Fornitura e posa in opera di piastrelle in gres porcellanato per pavimenti interni',
+    um: 'mq',
+    quantita: 30,
+    prezzoUnitario: 48.0,
+  },
+  {
+    codice: 'RM23_D04.01.003',
+    categoria: 'Opere di Finitura',
+    descrizione: 'Tinteggiatura interna a due mani con idropittura traspirante su pareti e soffitti',
+    um: 'mq',
+    quantita: 85,
+    prezzoUnitario: 11.4,
+  },
+  {
+    codice: 'RM23_S01.01.001',
+    categoria: 'Sicurezza Cantiere',
+    descrizione: 'Apprestamento e mantenimento segnaletica, delimitazioni e protezioni di cantiere',
+    um: 'a corpo',
+    quantita: 1,
+    prezzoUnitario: 450.0,
+    sicurezza: true,
+  },
+];
 
-const parseDec = (v: unknown) => {
-  if (typeof v === 'number') return Number.isFinite(v) ? Math.max(0, v) : 0;
-  if (typeof v === 'string') {
-    const clean = v.replace(',', '.').trim();
-    if (!clean) return 0;
-    const n = parseFloat(clean);
-    return Number.isFinite(n) ? Math.max(0, n) : 0;
+const CATEGORIE_WBS = [
+  'TUTTE',
+  'Demolizioni e Rimozioni',
+  'Opere Murarie',
+  'Pavimenti e Rivestimenti',
+  'Opere di Finitura',
+  'Sicurezza Cantiere',
+] as const;
+
+const toNum = (val: unknown): number => {
+  if (typeof val === 'number') return Number.isFinite(val) ? val : 0;
+  if (typeof val === 'string' && val.trim() !== '') {
+    const cleaned = val
+      .replace(/€/g, '')
+      .replace(/\s+/g, '')
+      .replace(/\.(?=\d{3}(?:,|$))/g, '')
+      .replace(',', '.');
+    const n = parseFloat(cleaned);
+    return Number.isFinite(n) ? n : 0;
   }
   return 0;
 };
 
-const cellInput =
-  'w-full bg-transparent px-2 py-1.5 text-[13px] text-zinc-900 focus:outline-none focus:bg-zinc-100 focus:ring-1 focus:ring-zinc-950 rounded transition-colors';
-
-const VOCI_LAZIO_PRESET: Array<Omit<VoceComputo, 'id'>> = [
-  {
-    codice: 'A 01.01.010.a',
-    descrizione:
-      'Demolizione di tramezzi in laterizio forato spessore fino a 12 cm, compreso carico e trasporto a discarica autorizzata',
-    categoria: 'Demolizioni e Rimozioni',
-    unitaMisura: 'mq',
-    um: 'mq',
-    quantita: 28.0,
-    prezzoUnitario: 24.5,
-    oneriSicurezza: false,
-  },
-  {
-    codice: 'A 01.02.015.b',
-    descrizione:
-      'Rimozione di pavimenti in ceramica, marmette o parquet, compreso sottostante massetto di allettamento fino a 5 cm',
-    categoria: 'Demolizioni e Rimozioni',
-    unitaMisura: 'mq',
-    um: 'mq',
-    quantita: 72.0,
-    prezzoUnitario: 19.8,
-    oneriSicurezza: false,
-  },
-  {
-    codice: 'A 04.01.020.c',
-    descrizione:
-      'Muratura di tamponamento o tramezzatura in laterizio forato spessore 10 cm legata con malta bastarda',
-    categoria: 'Murature e Divisori',
-    unitaMisura: 'mq',
-    um: 'mq',
-    quantita: 32.0,
-    prezzoUnitario: 46.2,
-    oneriSicurezza: false,
-  },
-  {
-    codice: 'A 12.01.005.a',
-    descrizione:
-      'Fornitura e posa in opera di pavimentazione in gres porcellanato rettificato posato a colla, escluso massetto',
-    categoria: 'Pavimenti e Rivestimenti',
-    unitaMisura: 'mq',
-    um: 'mq',
-    quantita: 72.0,
-    prezzoUnitario: 68.0,
-    oneriSicurezza: false,
-  },
-  {
-    codice: 'E 01.01.010.a',
-    descrizione:
-      'Rifacimento completo impianto elettrico sottotraccia per unità abitativa (CEI 64-8 Livello 1), punti luce e prese',
-    categoria: 'Impianti Elettrici e Speciali',
-    unitaMisura: 'p.to',
-    um: 'p.to',
-    quantita: 45,
-    prezzoUnitario: 65.0,
-    oneriSicurezza: false,
-  },
-  {
-    codice: 'I 01.02.008.a',
-    descrizione:
-      'Impianto idrico-sanitario per bagno completo con tubazioni multistrato coibentate, scarichi in PP e collettori',
-    categoria: 'Impianti Idrico-Termici',
-    unitaMisura: 'cad',
-    um: 'cad',
-    quantita: 2,
-    prezzoUnitario: 1850.0,
-    oneriSicurezza: false,
-  },
-  {
-    codice: 'S 01.01.001.a',
-    descrizione:
-      'Oneri per la sicurezza aziendali e apprestamenti di cantiere D.Lgs 81/2008 (non soggetti a ribasso)',
-    categoria: 'Oneri Sicurezza',
-    unitaMisura: 'a corpo',
-    um: 'a corpo',
-    quantita: 1,
-    prezzoUnitario: 2450.0,
-    oneriSicurezza: true,
-  },
-];
+const formatEuro = (val: number): string =>
+  `${(Number.isFinite(val) ? val : 0).toLocaleString('it-IT', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })} €`;
 
 export function Computo() {
-  const { commessa } = useAttiva();
-  const voci = useStore((s) => (commessa ? s.voci?.[commessa.id] ?? EMPTY_VOCI : EMPTY_VOCI));
-  const vani = useStore((s) => (commessa ? s.vani?.[commessa.id] ?? EMPTY_VANI : EMPTY_VANI));
-  const aggiungiVoce = useStore((s) => s.aggiungiVoce);
-  const aggiornaVoce = useStore((s) => s.aggiornaVoce);
-  const eliminaVoce = useStore((s) => s.eliminaVoce);
-  const setVoci = useStore((s) => s.setVoci);
+  const attivaHook = (useAttiva?.() ?? {}) as { commessa?: any; commessaAttiva?: any };
+  const commessa = attivaHook.commessa ?? attivaHook.commessaAttiva ?? null;
 
-  const [filtroCategoria, setFiltroCategoria] = useState<string>('Tutte');
-  const [exportingXlsx, setExportingXlsx] = useState<boolean>(false);
-  const [exportMsg, setExportMsg] = useState<string | null>(null);
+  const aggiungiVoceComputo = useStore((s: any) => s?.aggiungiVoceComputo);
+  const aggiornaVoceComputo = useStore((s: any) => s?.aggiornaVoceComputo);
+  const rimuoviVoceComputo = useStore((s: any) => s?.rimuoviVoceComputo);
+  const aggiornaCommessa = useStore((s: any) => s?.aggiornaCommessa);
 
-  const categorie = useMemo(
-    () => [
-      'Tutte',
-      ...Array.from(new Set(voci.map((v) => v.categoria || v.wbs || 'Opere edili'))),
-    ],
-    [voci]
-  );
+  const [ricerca, setRicerca] = useState('');
+  const [filtroCategoria, setFiltroCategoria] = useState<string>('TUTTE');
 
-  useEffect(() => {
-    if (!categorie.includes(filtroCategoria)) {
-      setFiltroCategoria('Tutte');
+  const [codiceInput, setCodiceInput] = useState('');
+  const [categoriaInput, setCategoriaInput] = useState<string>('Demolizioni e Rimozioni');
+  const [descrizioneInput, setDescrizioneInput] = useState('');
+  const [umInput, setUmInput] = useState('mq');
+  const [qtaInput, setQtaInput] = useState('1');
+  const [puInput, setPuInput] = useState('0');
+  const [sicurezzaInput, setSicurezzaInput] = useState(false);
+
+  const vociNormalizzate: VoceComputo[] = useMemo(() => {
+    const raw = Array.isArray(commessa?.vociComputo) ? commessa.vociComputo : [];
+    return raw.map(normalizzaVoceComputo);
+  }, [commessa?.vociComputo]);
+
+  const vociFiltrate = useMemo(() => {
+    const q = ricerca.trim().toLowerCase();
+    return vociNormalizzate.filter((v) => {
+      const cat = v.wbs || v.categoria || 'Opere Murarie';
+      const matchCat = filtroCategoria === 'TUTTE' || cat === filtroCategoria;
+      if (!matchCat) return false;
+      if (!q) return true;
+      const hay = `${v.codicePrezzario || v.codice || ''} ${cat} ${v.descrizione || ''}`.toLowerCase();
+      return hay.includes(q);
+    });
+  }, [vociNormalizzate, filtroCategoria, ricerca]);
+
+  const catalogoFiltrato = useMemo(() => {
+    const q = ricerca.trim().toLowerCase();
+    if (!q) return VOCI_PREZZARIO_LAZIO;
+    return VOCI_PREZZARIO_LAZIO.filter(
+      (item) =>
+        item.codice.toLowerCase().includes(q) ||
+        item.categoria.toLowerCase().includes(q) ||
+        item.descrizione.toLowerCase().includes(q)
+    );
+  }, [ricerca]);
+
+  const totali = useMemo(() => {
+    let lavori = 0;
+    let sicurezza = 0;
+    for (const v of vociNormalizzate) {
+      const qta = toNum(v.quantita);
+      const pu = toNum(v.prezzoUnitario);
+      const importo = qta * pu;
+      if (v.sicurezza) {
+        sicurezza += importo;
+      } else {
+        lavori += importo;
+      }
     }
-  }, [categorie, filtroCategoria]);
-
-  const riepilogo = useMemo(() => {
-    const eco = calcolaRiepilogoEconomico(voci, vani);
-    const incidenzaMq =
-      eco.superficieTotale > 0 ? eco.totaleGenerale / eco.superficieTotale : 0;
     return {
-      eco,
-      lavori: eco.importoLavori,
-      oneri: eco.oneriSicurezza,
-      totale: eco.totaleGenerale,
-      incidenzaMq,
+      lavori,
+      sicurezza,
+      complessivo: lavori + sicurezza,
     };
-  }, [voci, vani]);
+  }, [vociNormalizzate]);
 
   if (!commessa) {
-    return <div className="p-10 text-zinc-600">Nessuna commessa attiva.</div>;
+    return (
+      <div className="rounded-xl bg-white border border-zinc-300 p-6 text-sm text-zinc-600">
+        Nessuna commessa attiva selezionata.
+      </div>
+    );
   }
 
-  const caricaPrezzarioBase = () => {
-    setExportMsg(null);
-    const nuove: VoceComputo[] = VOCI_LAZIO_PRESET.map((item, idx) => ({
-      ...item,
-      id: `lazio-${Date.now()}-${idx}`,
-      um: item.um || item.unitaMisura || 'mq',
-      importo: Number(((item.quantita ?? 0) * (item.prezzoUnitario ?? 0)).toFixed(2)),
-    }));
-    setVoci(commessa.id, nuove);
-    setFiltroCategoria('Tutte');
+  const salvaListaVoci = (nuoveVoci: VoceComputo[]) => {
+    if (typeof aggiornaCommessa === 'function') {
+      aggiornaCommessa(commessa.id, { vociComputo: nuoveVoci });
+    } else {
+      useStore.setState((prev: any) => ({
+        ...prev,
+        commesse: Array.isArray(prev?.commesse)
+          ? prev.commesse.map((c: any) =>
+              c.id === commessa.id ? { ...c, vociComputo: nuoveVoci } : c
+            )
+          : prev?.commesse,
+      }));
+    }
   };
 
-  const esportaCSV = () => {
-    setExportMsg(null);
-    const intestazione = [
-      'Codice Prezzario',
-      'Categoria',
+  const handleAggiungiDaCatalogo = (item: (typeof VOCI_PREZZARIO_LAZIO)[number]) => {
+    const nuova: VoceComputo = normalizzaVoceComputo({
+      id: `voce-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      codice: item.codice,
+      codicePrezzario: item.codice,
+      categoria: item.categoria,
+      wbs: item.categoria,
+      descrizione: item.descrizione,
+      unitaMisura: item.um,
+      um: item.um,
+      quantita: item.quantita,
+      prezzoUnitario: item.prezzoUnitario,
+      sicurezza: Boolean(item.sicurezza),
+    });
+
+    if (typeof aggiungiVoceComputo === 'function') {
+      aggiungiVoceComputo(nuova);
+    } else {
+      salvaListaVoci([...vociNormalizzate, nuova]);
+    }
+  };
+
+  const handlePopolaPrezzario = () => {
+    const baseTime = Date.now();
+    const nuove: VoceComputo[] = VOCI_PREZZARIO_LAZIO.map((item, idx) =>
+      normalizzaVoceComputo({
+        id: `voce-${baseTime}-${idx}`,
+        codice: item.codice,
+        codicePrezzario: item.codice,
+        categoria: item.categoria,
+        wbs: item.categoria,
+        descrizione: item.descrizione,
+        unitaMisura: item.um,
+        um: item.um,
+        quantita: item.quantita,
+        prezzoUnitario: item.prezzoUnitario,
+        sicurezza: Boolean(item.sicurezza),
+      })
+    );
+    salvaListaVoci([...vociNormalizzate, ...nuove]);
+  };
+
+  const handleAggiungiManuale = (e: React.FormEvent) => {
+    e.preventDefault();
+    const desc = descrizioneInput.trim();
+    if (!desc) return;
+    const cod = codiceInput.trim() || `RM23_MAN_${String(vociNormalizzate.length + 1).padStart(2, '0')}`;
+    const qta = Math.max(0, toNum(qtaInput) || 1);
+    const pu = Math.max(0, toNum(puInput));
+
+    const nuova: VoceComputo = normalizzaVoceComputo({
+      id: `voce-${Date.now()}`,
+      codice: cod,
+      codicePrezzario: cod,
+      categoria: categoriaInput,
+      wbs: categoriaInput,
+      descrizione: desc,
+      unitaMisura: umInput.trim() || 'mq',
+      um: umInput.trim() || 'mq',
+      quantita: qta,
+      prezzoUnitario: pu,
+      sicurezza: sicurezzaInput,
+    });
+
+    if (typeof aggiungiVoceComputo === 'function') {
+      aggiungiVoceComputo(nuova);
+    } else {
+      salvaListaVoci([...vociNormalizzate, nuova]);
+    }
+
+    setCodiceInput('');
+    setDescrizioneInput('');
+    setQtaInput('1');
+    setPuInput('0');
+    setSicurezzaInput(false);
+  };
+
+  const handleModificaRiga = (
+    id: string,
+    campo: 'quantita' | 'prezzoUnitario',
+    valoreTesto: string
+  ) => {
+    const num = Math.max(0, toNum(valoreTesto));
+    if (typeof aggiornaVoceComputo === 'function') {
+      aggiornaVoceComputo(id, { [campo]: num });
+    } else {
+      salvaListaVoci(
+        vociNormalizzate.map((v) =>
+          v.id === id ? normalizzaVoceComputo({ ...v, [campo]: num }) : v
+        )
+      );
+    }
+  };
+
+  const handleEliminaRiga = (id: string) => {
+    if (typeof rimuoviVoceComputo === 'function') {
+      rimuoviVoceComputo(id);
+    } else {
+      salvaListaVoci(vociNormalizzate.filter((v) => v.id !== id));
+    }
+  };
+
+  const handleEsportaCsv = () => {
+    const intestazioni = [
+      'N.',
+      'Codice',
+      'Categoria WBS',
       'Descrizione',
       'U.M.',
-      'Quantità',
+      'Quantita',
       'Prezzo Unitario',
       'Importo',
-      'Oneri Sicurezza',
+      'Sicurezza',
     ];
-    const righe = voci.map((v) => {
-      const q = Number(v.quantita) || 0;
-      const p = Number(v.prezzoUnitario ?? v.prezzo) || 0;
-      const isSic = Boolean(v.oneriSicurezza ?? v.sicurezza);
+    const righe = vociNormalizzate.map((v, idx) => {
+      const qta = toNum(v.quantita);
+      const pu = toNum(v.prezzoUnitario);
+      const importo = qta * pu;
       return [
-        `"${(v.codice ?? v.codicePrezzario ?? '').replace(/"/g, '""')}"`,
-        `"${(v.categoria ?? v.wbs ?? 'Opere edili').replace(/"/g, '""')}"`,
-        `"${(v.descrizione ?? '').replace(/"/g, '""')}"`,
-        `"${v.unitaMisura ?? v.um ?? 'mq'}"`,
-        q.toFixed(2).replace('.', ','),
-        p.toFixed(2).replace('.', ','),
-        (q * p).toFixed(2).replace('.', ','),
-        isSic ? 'SI' : 'NO',
+        String(idx + 1),
+        v.codicePrezzario || v.codice || '',
+        v.wbs || v.categoria || '',
+        `"${String(v.descrizione || '').replace(/"/g, '""')}"`,
+        v.um || v.unitaMisura || '',
+        qta.toFixed(2).replace('.', ','),
+        pu.toFixed(2).replace('.', ','),
+        importo.toFixed(2).replace('.', ','),
+        v.sicurezza ? 'SI' : 'NO',
       ].join(';');
     });
-    const csv = [intestazione.join(';'), ...righe].join('\n');
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+
+    const csvContent = [intestazioni.join(';'), ...righe].join('\n');
+    const blob = new Blob([`\uFEFF${csvContent}`], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
+    const codCommessa = commessa.codiceCommessa || commessa.codice || 'commessa';
     a.href = url;
-    a.download = `Computo_Lazio_${commessa.codice}.csv`;
+    a.download = `Computo_Metrico_${codCommessa}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   };
 
-  const handleEsportaExcel = async () => {
-    setExportingXlsx(true);
-    setExportMsg(null);
-    try {
-      const result = await (esportaExcel as unknown as (
-        c: typeof commessa,
-        va: typeof vani,
-        vo: typeof voci
-      ) => unknown)(commessa, vani, voci);
-
-      const fileName = `Computo_Lazio_${commessa.codice}.xlsx`;
-
-      if (result instanceof Blob) {
-        const url = URL.createObjectURL(result);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = fileName;
-        a.click();
-        URL.revokeObjectURL(url);
-        return;
-      }
-
-      if (result && typeof result === 'object' && 'Sheets' in result) {
-        XLSX.writeFile(result as XLSX.WorkBook, fileName);
-        return;
-      }
-
-      const wb = XLSX.utils.book_new();
-      const righeComputo = voci.map((v) => {
-        const q = Number(v.quantita) || 0;
-        const p = Number(v.prezzoUnitario ?? v.prezzo) || 0;
-        const isSic = Boolean(v.oneriSicurezza ?? v.sicurezza);
-        return {
-          Codice: v.codice ?? v.codicePrezzario ?? '',
-          Categoria: v.categoria ?? v.wbs ?? 'Opere edili',
-          Descrizione: v.descrizione ?? '',
-          UM: v.unitaMisura ?? v.um ?? 'mq',
-          Quantita: q,
-          PrezzoUnitario: p,
-          Importo: Number((q * p).toFixed(2)),
-          Sicurezza: isSic ? 'SI' : 'NO',
-        };
-      });
-      const wsComputo = XLSX.utils.json_to_sheet(righeComputo);
-      XLSX.utils.book_append_sheet(wb, wsComputo, 'Computo Metrico');
-
-      const righeVani = vani.map((vn) => ({
-        Vano: vn.nome,
-        Destinazione: vn.destinazione,
-        Superficie_mq: Number(vn.superficie) || 0,
-        Sup_Finestrata_mq: Number(vn.superfFinestrata) || 0,
-        Altezza_m: Number(vn.altezzaMedia) || 0,
-        VMC: vn.vmc ? 'SI' : 'NO',
-      }));
-      const wsVani = XLSX.utils.json_to_sheet(righeVani);
-      XLSX.utils.book_append_sheet(wb, wsVani, 'Abaco Vani');
-
-      XLSX.writeFile(wb, fileName);
-    } catch (err: unknown) {
-      setExportMsg(
-        err instanceof Error ? err.message : 'Errore durante la generazione del file Excel.'
-      );
-    } finally {
-      setExportingXlsx(false);
-    }
-  };
-
-  const vociFiltrate =
-    filtroCategoria === 'Tutte'
-      ? voci
-      : voci.filter((v) => (v.categoria || v.wbs || 'Opere edili') === filtroCategoria);
+  const codiceCommessa = commessa.codiceCommessa || commessa.codice || '';
 
   return (
     <div className="space-y-4">
-      <header className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-zinc-950">
-            4. Abachi e Computo Metrico Estimativo
-          </h1>
-          <p className="text-xs sm:text-sm text-zinc-700 mt-0.5">
-            Tariffa dei Prezzi Regione Lazio · Commessa{' '}
-            <strong className="text-zinc-950">{commessa.codice}</strong>
-          </p>
+      <header className="bg-white rounded-xl border border-zinc-300 p-4 sm:p-5 space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <div className="flex items-center gap-2 text-xs font-mono text-zinc-500">
+              <Calculator size={14} className="text-zinc-800" />
+              <span>STEP 4 · COMPUTO METRICO ESTIMATIVO</span>
+            </div>
+            <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-zinc-950 mt-1">
+              4. Computo Metrico — {codiceCommessa}
+            </h1>
+            <p className="text-xs sm:text-sm text-zinc-600 mt-0.5">
+              Prezzario Regionale Lazio · {vociNormalizzate.length} voci inserite
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handlePopolaPrezzario}
+              title="Inserisce rapidamente le voci tipo del Prezzario Regionale del Lazio"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 px-3.5 py-2 text-xs font-semibold text-white transition-colors"
+            >
+              <Sparkles size={14} />
+              <span>Popola computo con voci Prezzario</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleEsportaCsv}
+              title="Esporta le voci del computo metrico in formato foglio di calcolo CSV/Excel"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white transition-colors"
+            >
+              <Download size={14} />
+              <span>Esporta Excel</span>
+            </button>
+          </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={caricaPrezzarioBase}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-xs font-semibold text-zinc-900 hover:border-zinc-950 transition-colors"
-          >
-            <Sparkles size={13} />
-            <span>Popola voci tipo Lazio</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => void handleEsportaExcel()}
-            disabled={exportingXlsx || (voci.length === 0 && vani.length === 0)}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-xs font-semibold text-zinc-900 hover:border-zinc-950 disabled:opacity-40 transition-colors"
-          >
-            <FileSpreadsheet size={13} />
-            <span>{exportingXlsx ? 'Esportazione...' : 'Esporta Excel (.xlsx)'}</span>
-          </button>
-          <button
-            type="button"
-            onClick={esportaCSV}
-            disabled={voci.length === 0}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-zinc-950 px-3 py-1.5 text-xs font-semibold text-white hover:bg-zinc-800 disabled:opacity-40 transition-colors"
-          >
-            <Download size={13} />
-            <span>Esporta CSV</span>
-          </button>
+        <div className="flex flex-wrap items-center gap-6 pt-2 border-t border-zinc-200 text-xs">
+          <div>
+            <div className="text-zinc-500">Totale Lavori</div>
+            <div className="text-sm font-mono font-bold text-zinc-950 tabular-nums">
+              {formatEuro(totali.lavori)}
+            </div>
+          </div>
+          <div>
+            <div className="text-amber-700">Oneri Sicurezza</div>
+            <div className="text-sm font-mono font-bold text-amber-600 tabular-nums">
+              {formatEuro(totali.sicurezza)}
+            </div>
+          </div>
+          <div>
+            <div className="text-emerald-700">Complessivo</div>
+            <div className="text-base font-mono font-bold text-emerald-700 tabular-nums">
+              {formatEuro(totali.complessivo)}
+            </div>
+          </div>
         </div>
       </header>
 
-      {exportMsg && (
-        <div className="rounded-xl bg-red-50 border border-red-200 px-4 py-2.5 text-xs text-red-700">
-          {exportMsg}
+      <section className="bg-white rounded-xl border border-zinc-300 p-4 sm:p-5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-sm font-bold text-zinc-950">Inserimento rapido da Prezzario Regione Lazio</h2>
+          <div className="relative w-full sm:w-64">
+            <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400" />
+            <input
+              type="text"
+              value={ricerca}
+              onChange={(e) => setRicerca(e.target.value)}
+              placeholder="Cerca codice o lavorazione..."
+              className="w-full pl-8 pr-3 py-1.5 text-xs rounded-lg border border-zinc-300 focus:outline-none focus:border-zinc-950"
+            />
+          </div>
         </div>
-      )}
 
-      {riepilogo.eco.modalita === 'stima' && (
-        <div className="rounded-xl bg-amber-50 border border-amber-300 px-4 py-3 text-xs text-amber-950 flex items-start gap-2.5">
-          <Info size={15} className="text-amber-700 shrink-0 mt-0.5" />
-          <p className="leading-relaxed">
-            Nessuna voce analitica inserita in questo computo: nel pannello laterale è attiva la{' '}
-            <strong>stima parametrica preliminare</strong> su{' '}
-            <strong className="font-mono">{riepilogo.eco.superficieTotale.toFixed(1)} m²</strong>{' '}
-            ({fmtEuro(riepilogo.totale)} IVA escl.). Aggiungi una voce o clicca su{' '}
-            <em>&ldquo;Popola voci tipo Lazio&rdquo;</em> per passare al computo analitico.
-          </p>
-        </div>
-      )}
-
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-        <div className="rounded-xl bg-zinc-950 text-white border border-zinc-800 p-4">
-          <span className="text-[10px] font-mono uppercase tracking-wider text-zinc-400">
-            {riepilogo.eco.modalita === 'stima' ? 'Lavori Stimati (Parametrici)' : 'Lavori a Misura'}
-          </span>
-          <p className="text-xl font-mono font-bold mt-1 tabular-nums">
-            {fmtEuro(riepilogo.lavori)}
-          </p>
-        </div>
-        <div className="rounded-xl bg-zinc-950 text-white border border-zinc-800 p-4">
-          <span className="text-[10px] font-mono uppercase tracking-wider text-zinc-400">
-            Oneri Sicurezza (D.Lgs 81/08)
-          </span>
-          <p className="text-xl font-mono font-bold text-amber-300 mt-1 tabular-nums">
-            {fmtEuro(riepilogo.oneri)}
-          </p>
-        </div>
-        <div className="rounded-xl bg-zinc-950 text-white border border-zinc-800 p-4">
-          <span className="text-[10px] font-mono uppercase tracking-wider text-zinc-400">
-            {riepilogo.eco.modalita === 'stima'
-              ? 'Totale Stimato (IVA escl.)'
-              : 'Totale Computo (IVA escl.)'}
-          </span>
-          <p className="text-xl font-mono font-bold text-emerald-300 mt-1 tabular-nums">
-            {fmtEuro(riepilogo.totale)}
-          </p>
-          <p className="text-[11px] font-mono text-zinc-400 mt-0.5">
-            {riepilogo.eco.superficieTotale > 0
-              ? `Incidenza: ${fmtEuro(riepilogo.incidenzaMq)}/mq (${riepilogo.eco.superficieTotale.toFixed(1)} m²)`
-              : 'Incidenza: —'}
-          </p>
-        </div>
-      </div>
-
-      {voci.length > 0 && (
-        <div className="flex flex-wrap gap-1.5">
-          {categorie.map((cat) => (
-            <button
-              key={cat}
-              type="button"
-              onClick={() => setFiltroCategoria(cat)}
-              className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-colors ${
-                filtroCategoria === cat
-                  ? 'bg-zinc-950 text-white border-zinc-950'
-                  : 'bg-white text-zinc-700 border-zinc-300 hover:border-zinc-950'
-              }`}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 max-h-60 overflow-y-auto pr-1">
+          {catalogoFiltrato.map((item) => (
+            <div
+              key={item.codice}
+              className="rounded-lg border border-zinc-200 hover:border-zinc-400 p-3 flex items-start justify-between gap-2 transition-colors"
             >
-              {cat}
-            </button>
+              <div className="min-w-0 space-y-0.5">
+                <div className="text-[11px] font-mono font-semibold text-indigo-700 truncate">
+                  {item.codice} • {item.categoria}
+                </div>
+                <div className="text-xs text-zinc-800 line-clamp-2">{item.descrizione}</div>
+                <div className="text-[11px] font-mono text-zinc-500">
+                  € {item.prezzoUnitario.toFixed(2)} / {item.um}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => handleAggiungiDaCatalogo(item)}
+                title="Aggiungi questa voce al computo metrico"
+                className="shrink-0 w-7 h-7 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 inline-flex items-center justify-center transition-colors"
+              >
+                <Plus size={14} />
+              </button>
+            </div>
           ))}
         </div>
-      )}
+      </section>
 
-      <div className="bg-white rounded-xl border border-zinc-300 shadow-xs overflow-hidden">
+      <form
+        onSubmit={handleAggiungiManuale}
+        className="bg-white rounded-xl border border-zinc-300 p-4 grid grid-cols-1 md:grid-cols-12 gap-2.5 items-end text-xs"
+      >
+        <div className="md:col-span-2">
+          <label className="block font-semibold text-zinc-700 mb-1">Codice</label>
+          <input
+            type="text"
+            value={codiceInput}
+            onChange={(e) => setCodiceInput(e.target.value)}
+            placeholder="Es. A 01.02.03"
+            className="w-full rounded-lg border border-zinc-300 px-2.5 py-2 focus:outline-none focus:border-zinc-950"
+          />
+        </div>
+        <div className="md:col-span-2">
+          <label className="block font-semibold text-zinc-700 mb-1">Categoria WBS</label>
+          <select
+            value={categoriaInput}
+            onChange={(e) => setCategoriaInput(e.target.value)}
+            className="w-full rounded-lg border border-zinc-300 bg-white px-2 py-2 focus:outline-none focus:border-zinc-950"
+          >
+            {CATEGORIE_WBS.filter((c) => c !== 'TUTTE').map((cat) => (
+              <option key={cat} value={cat}>
+                {cat}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="md:col-span-4">
+          <label className="block font-semibold text-zinc-700 mb-1">Descrizione</label>
+          <input
+            type="text"
+            value={descrizioneInput}
+            onChange={(e) => setDescrizioneInput(e.target.value)}
+            placeholder="Descrizione lavorazione..."
+            className="w-full rounded-lg border border-zinc-300 px-2.5 py-2 focus:outline-none focus:border-zinc-950"
+          />
+        </div>
+        <div className="md:col-span-1">
+          <label className="block font-semibold text-zinc-700 mb-1">U.M.</label>
+          <input
+            type="text"
+            value={umInput}
+            onChange={(e) => setUmInput(e.target.value)}
+            className="w-full rounded-lg border border-zinc-300 px-2 py-2 text-center focus:outline-none focus:border-zinc-950"
+          />
+        </div>
+        <div className="md:col-span-1">
+          <label className="block font-semibold text-zinc-700 mb-1">Q.tà</label>
+          <input
+            type="text"
+            value={qtaInput}
+            onChange={(e) => setQtaInput(e.target.value)}
+            className="w-full rounded-lg border border-zinc-300 px-2 py-2 text-right focus:outline-none focus:border-zinc-950"
+          />
+        </div>
+        <div className="md:col-span-1">
+          <label className="block font-semibold text-zinc-700 mb-1">Prezzo €</label>
+          <input
+            type="text"
+            value={puInput}
+            onChange={(e) => setPuInput(e.target.value)}
+            className="w-full rounded-lg border border-zinc-300 px-2 py-2 text-right focus:outline-none focus:border-zinc-950"
+          />
+        </div>
+        <div className="md:col-span-1 flex items-center justify-end gap-2">
+          <label className="inline-flex items-center gap-1 text-[11px] text-zinc-700 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={sicurezzaInput}
+              onChange={(e) => setSicurezzaInput(e.target.checked)}
+              className="rounded border-zinc-300"
+            />
+            <span>Sic.</span>
+          </label>
+          <button
+            type="submit"
+            title="Aggiungi voce personalizzata al computo"
+            className="w-8 h-8 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white inline-flex items-center justify-center shrink-0"
+          >
+            <Plus size={15} />
+          </button>
+        </div>
+      </form>
+
+      <section className="bg-white rounded-xl border border-zinc-300 p-4 sm:p-5 space-y-3">
+        <div className="flex flex-wrap gap-1.5">
+          {CATEGORIE_WBS.map((cat) => {
+            const active = filtroCategoria === cat;
+            return (
+              <button
+                key={cat}
+                type="button"
+                onClick={() => setFiltroCategoria(cat)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                  active
+                    ? 'bg-indigo-600 text-white'
+                    : 'bg-zinc-100 text-zinc-700 hover:bg-zinc-200'
+                }`}
+              >
+                {cat}
+              </button>
+            );
+          })}
+        </div>
+
         <div className="overflow-x-auto">
-          <table className="w-full text-[13px]">
+          <table className="w-full text-left border-collapse text-xs">
             <thead>
-              <tr className="bg-zinc-950 text-zinc-200 text-[11px] font-mono uppercase tracking-wider">
-                <th className="text-left font-medium px-3 py-2.5 w-32">Codice</th>
-                <th className="text-left font-medium px-3 py-2.5 min-w-[240px]">
-                  Descrizione Lavorazione
-                </th>
-                <th className="text-center font-medium px-3 py-2.5 w-20">U.M.</th>
-                <th className="text-right font-medium px-3 py-2.5 w-24">Quantità</th>
-                <th className="text-right font-medium px-3 py-2.5 w-28">Prezzo €</th>
-                <th className="text-right font-medium px-3 py-2.5 w-32">Importo €</th>
-                <th className="text-center font-medium px-3 py-2.5 w-20">Sic.</th>
-                <th className="w-10"></th>
+              <tr className="border-b border-zinc-200 text-zinc-600 font-semibold">
+                <th className="py-2.5 px-2 w-10">#</th>
+                <th className="py-2.5 px-2">Codice</th>
+                <th className="py-2.5 px-2">Categoria WBS</th>
+                <th className="py-2.5 px-2">Descrizione</th>
+                <th className="py-2.5 px-2">U.M.</th>
+                <th className="py-2.5 px-2 text-right">Quantità</th>
+                <th className="py-2.5 px-2 text-right">Prezzo Unit.</th>
+                <th className="py-2.5 px-2 text-right">Importo</th>
+                <th className="py-2.5 px-2 text-center">Sicurezza</th>
+                <th className="py-2.5 px-2 text-center">Azioni</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-zinc-200">
-              {vociFiltrate.map((voce) => {
-                const q = Number(voce.quantita) || 0;
-                const p = Number(voce.prezzoUnitario ?? voce.prezzo) || 0;
-                const imp = q * p;
-                const isSic = Boolean(voce.oneriSicurezza ?? voce.sicurezza);
-                return (
-                  <tr key={voce.id} className="hover:bg-zinc-50 transition-colors">
-                    <td className="px-1 py-0.5">
-                      <input
-                        className={`${cellInput} font-mono text-xs`}
-                        value={voce.codice ?? voce.codicePrezzario ?? ''}
-                        placeholder="A 01.01..."
-                        onChange={(e) =>
-                          aggiornaVoce(commessa.id, voce.id, { codice: e.target.value })
-                        }
-                      />
-                    </td>
-                    <td className="px-1 py-0.5">
-                      <input
-                        className={cellInput}
-                        value={voce.descrizione}
-                        placeholder="Descrizione voce di computo..."
-                        onChange={(e) =>
-                          aggiornaVoce(commessa.id, voce.id, { descrizione: e.target.value })
-                        }
-                      />
-                    </td>
-                    <td className="px-1 py-0.5">
-                      <input
-                        className={`${cellInput} text-center font-mono text-xs`}
-                        value={voce.unitaMisura ?? voce.um ?? 'mq'}
-                        onChange={(e) =>
-                          aggiornaVoce(commessa.id, voce.id, { unitaMisura: e.target.value })
-                        }
-                      />
-                    </td>
-                    <td className="px-1 py-0.5">
-                      <input
-                        type="number"
-                        min={0}
-                        step={0.01}
-                        className={`${cellInput} text-right tabular-nums`}
-                        value={voce.quantita ?? ''}
-                        onChange={(e) =>
-                          aggiornaVoce(commessa.id, voce.id, {
-                            quantita: parseDec(e.target.value),
-                          })
-                        }
-                      />
-                    </td>
-                    <td className="px-1 py-0.5">
-                      <input
-                        type="number"
-                        min={0}
-                        step={0.01}
-                        className={`${cellInput} text-right tabular-nums`}
-                        value={voce.prezzoUnitario ?? voce.prezzo ?? ''}
-                        onChange={(e) =>
-                          aggiornaVoce(commessa.id, voce.id, {
-                            prezzoUnitario: parseDec(e.target.value),
-                          })
-                        }
-                      />
-                    </td>
-                    <td className="px-3 py-1.5 text-right font-mono font-semibold text-zinc-950 tabular-nums">
-                      {fmtEuro(imp)}
-                    </td>
-                    <td className="px-2 py-1.5 text-center">
-                      <input
-                        type="checkbox"
-                        checked={isSic}
-                        onChange={(e) =>
-                          aggiornaVoce(commessa.id, voce.id, { oneriSicurezza: e.target.checked })
-                        }
-                        className="w-4 h-4 cursor-pointer accent-zinc-950"
-                        title="Oneri per la sicurezza non soggetti a ribasso"
-                      />
-                    </td>
-                    <td className="px-2">
-                      <button
-                        type="button"
-                        onClick={() => eliminaVoce(commessa.id, voce.id)}
-                        className="text-zinc-400 hover:text-red-600 transition-colors p-1"
-                        title="Elimina voce"
-                      >
-                        <Trash2 size={15} />
-                      </button>
-                    </td>
-                  </tr>
-                );
-              })}
-
-              {vociFiltrate.length === 0 && (
+            <tbody className="divide-y divide-zinc-100">
+              {vociFiltrate.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="px-4 py-10 text-center text-zinc-500 text-sm">
-                    Nessuna voce di computo inserita. Clicca su &ldquo;Aggiungi voce&rdquo; oppure su
-                    &ldquo;Popola voci tipo Lazio&rdquo;.
+                  <td colSpan={10} className="py-6 text-center text-zinc-500">
+                    Nessuna voce in computo con i filtri attuali.
                   </td>
                 </tr>
+              ) : (
+                vociFiltrate.map((v, index) => {
+                  const qta = toNum(v.quantita);
+                  const pu = toNum(v.prezzoUnitario);
+                  const importo = qta * pu;
+                  return (
+                    <tr key={v.id} className="hover:bg-zinc-50">
+                      <td className="py-2.5 px-2 font-mono font-bold text-zinc-500 tabular-nums">
+                        {index + 1}
+                      </td>
+                      <td className="py-2.5 px-2 font-mono font-semibold text-indigo-700 whitespace-nowrap">
+                        {v.codicePrezzario || v.codice}
+                      </td>
+                      <td className="py-2.5 px-2 text-zinc-700">
+                        {v.wbs || v.categoria}
+                      </td>
+                      <td className="py-2.5 px-2 text-zinc-900 max-w-md">
+                        {v.descrizione}
+                      </td>
+                      <td className="py-2.5 px-2 font-mono text-zinc-700 whitespace-nowrap">
+                        {v.um || v.unitaMisura}
+                      </td>
+                      <td className="py-2.5 px-2 text-right">
+                        <input
+                          type="text"
+                          defaultValue={String(qta)}
+                          onBlur={(e) => handleModificaRiga(v.id, 'quantita', e.target.value)}
+                          className="w-16 rounded border border-zinc-200 px-1.5 py-1 text-right font-mono tabular-nums focus:outline-none focus:border-zinc-950"
+                        />
+                      </td>
+                      <td className="py-2.5 px-2 text-right">
+                        <input
+                          type="text"
+                          defaultValue={String(pu)}
+                          onBlur={(e) => handleModificaRiga(v.id, 'prezzoUnitario', e.target.value)}
+                          className="w-20 rounded border border-zinc-200 px-1.5 py-1 text-right font-mono tabular-nums focus:outline-none focus:border-zinc-950"
+                        />
+                      </td>
+                      <td className="py-2.5 px-2 text-right font-mono font-semibold text-zinc-950 tabular-nums whitespace-nowrap">
+                        {formatEuro(importo)}
+                      </td>
+                      <td className="py-2.5 px-2 text-center">
+                        <span
+                          className={`inline-block px-2 py-0.5 rounded text-[10px] font-mono font-bold ${
+                            v.sicurezza
+                              ? 'bg-amber-100 text-amber-800'
+                              : 'bg-zinc-100 text-zinc-600'
+                          }`}
+                        >
+                          {v.sicurezza ? 'SI' : 'NO'}
+                        </span>
+                      </td>
+                      <td className="py-2.5 px-2 text-center">
+                        <button
+                          type="button"
+                          onClick={() => handleEliminaRiga(v.id)}
+                          title="Elimina voce dal computo"
+                          className="p-1.5 rounded text-rose-600 hover:bg-rose-50 transition-colors"
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>
         </div>
-
-        <div className="border-t border-zinc-200 px-4 py-3 bg-zinc-50 flex flex-wrap items-center justify-between gap-2">
-          <button
-            type="button"
-            onClick={() => aggiungiVoce(commessa.id)}
-            className="inline-flex items-center gap-2 text-[13px] font-semibold text-zinc-900 hover:text-zinc-700 transition-colors"
-          >
-            <Plus size={15} /> Aggiungi voce
-          </button>
-          <p className="text-[11px] font-mono text-zinc-600 inline-flex items-center gap-1.5">
-            <Calculator size={13} /> Riferimento: Tariffa Prezzi Regione Lazio vigente (DGR Lazio)
-          </p>
-        </div>
-      </div>
+      </section>
     </div>
   );
 }

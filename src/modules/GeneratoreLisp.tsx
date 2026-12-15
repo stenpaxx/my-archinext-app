@@ -2,9 +2,23 @@ import { useMemo, useState } from 'react';
 import { Copy, Check, Download, SlidersHorizontal, Terminal } from 'lucide-react';
 import { useStore, useAttiva, EMPTY_VANI } from '@/lib/store';
 
+function escapeLispStr(val: unknown, fallback = ''): string {
+  const raw = String(val ?? fallback);
+  return raw.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\r?\n/g, ' ');
+}
+
 export function GeneratoreLisp() {
-  const { commessa } = useAttiva();
-  const vani = useStore((s) => (commessa ? s.vani?.[commessa.id] ?? EMPTY_VANI : EMPTY_VANI));
+  const attivaHook = (useAttiva?.() ?? {}) as { commessa?: any; commessaAttiva?: any };
+  const commessa = attivaHook.commessa ?? attivaHook.commessaAttiva ?? null;
+  const vani = useStore((s: any) =>
+    commessa
+      ? Array.isArray(s?.vani?.[commessa.id])
+        ? s.vani[commessa.id]
+        : Array.isArray(commessa?.vani)
+          ? commessa.vani
+          : EMPTY_VANI
+      : EMPTY_VANI
+  );
 
   const [layerEsistente, setLayerEsistente] = useState('01_ESISTENTE_MURI');
   const [layerGialli, setLayerGialli] = useState('02_DEMOLIZIONI_GIALLO');
@@ -13,24 +27,34 @@ export function GeneratoreLisp() {
   const [showConfig, setShowConfig] = useState(false);
   const [copied, setCopied] = useState(false);
 
-  const codiceCommessa = commessa?.codice ?? '2026-014';
+  const codiceCommessa = commessa?.codice ?? commessa?.codiceCommessa ?? '2026-014';
   const titoloCommessa = commessa?.titolo ?? 'Commessa Roma Capitale';
 
   const lispCode = useMemo(() => {
+    const safeCodice = escapeLispStr(codiceCommessa, '2026-014');
+    const safeTitolo = escapeLispStr(titoloCommessa, 'Commessa Roma Capitale');
+    const safeEsistente = escapeLispStr(layerEsistente, '01_ESISTENTE_MURI');
+    const safeGialli = escapeLispStr(layerGialli, '02_DEMOLIZIONI_GIALLO');
+    const safeRossi = escapeLispStr(layerRossi, '03_COSTRUZIONI_ROSSO');
+    const safeQuote = escapeLispStr(layerQuote, '04_QUOTE_TESTI');
+
     const vaniComment =
       vani.length > 0
         ? vani
-            .map(
-              (v) =>
-                `;;;   - ${v.nome}: ${(Number(v.superficie) || 0).toFixed(2)} mq (${v.destinazione})`
-            )
+            .map((v: any) => {
+              const sup =
+                Number(v?.superficie ?? v?.superficieMq ?? v?.sup ?? v?.mq ?? v?.area) || 0;
+              const nome = escapeLispStr(v?.nome, 'Vano');
+              const dest = escapeLispStr(v?.destinazione, 'Locale');
+              return `;;;   - ${nome}: ${sup.toFixed(2)} mq (${dest})`;
+            })
             .join('\n')
         : ';;;   - Nessun vano censito';
 
     return `;;; =====================================================================
 ;;; Roma_DT_Tools.lsp - Layer Gialli/Rossi & Aree Vani
 ;;; Gestione cantiere: stato di fatto (gialli) vs progetto (rossi)
-;;; Commessa: ${codiceCommessa} - ${titoloCommessa}
+;;; Commessa: ${safeCodice} - ${safeTitolo}
 ;;; Vani censiti:
 ${vaniComment}
 ;;; Comandi: SETUPGR | AREAVANO
@@ -53,11 +77,11 @@ ${vaniComment}
       )
     )
   )
-  (mklay "${layerEsistente}" 7)
-  (mklay "${layerGialli}"    2)
-  (mklay "${layerRossi}"     1)
-  (mklay "${layerQuote}"     3)
-  (princ "\\n>> SETUPGR: layer configurati per commessa ${codiceCommessa}.")
+  (mklay "${safeEsistente}" 7)
+  (mklay "${safeGialli}"    2)
+  (mklay "${safeRossi}"     1)
+  (mklay "${safeQuote}"     3)
+  (princ "\\n>> SETUPGR: layer configurati per commessa ${safeCodice}.")
   (princ)
 )
 
@@ -79,10 +103,12 @@ ${vaniComment}
               (entmake
                 (list
                   '(0 . "TEXT")
-                  (cons 8 "${layerQuote}")
+                  (cons 8 "${safeQuote}")
                   (cons 10 pt)
                   (cons 11 pt)
                   '(40 . 0.18)
+                  '(72 . 0)
+                  '(73 . 0)
                   (cons 1 txt)
                 )
               )
@@ -125,13 +151,18 @@ ${vaniComment}
 
   return (
     <div className="space-y-4">
-      <header className="flex flex-wrap items-start justify-between gap-3">
+      <header className="bg-white rounded-xl border border-zinc-300 p-4 sm:p-5 flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-zinc-950">
+          <div className="flex items-center gap-2 text-xs font-mono text-zinc-500">
+            <Terminal size={14} className="text-zinc-800" />
+            <span>CAD · AUTOLISP GIALLI/ROSSI &amp; AREE VANI</span>
+          </div>
+          <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-zinc-950 mt-1">
             AutoLISP CAD · Gialli e Rossi
           </h1>
           <p className="text-xs sm:text-sm text-zinc-700 mt-0.5">
-            Genera lo script standard per la gestione grafica Gialli (demolizioni) e Rossi (costruzioni).
+            Script standard per demolizioni (gialli) e costruzioni (rossi) · Commessa{' '}
+            <strong className="text-zinc-950">{codiceCommessa}</strong>
           </p>
         </div>
 
@@ -139,6 +170,7 @@ ${vaniComment}
           <button
             type="button"
             onClick={() => setShowConfig((v) => !v)}
+            title="Personalizza i nomi dei layer AutoCAD per esistente, gialli, rossi e quote"
             className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-xs font-semibold text-zinc-900 hover:border-zinc-950 transition-colors"
           >
             <SlidersHorizontal size={13} />
@@ -147,6 +179,7 @@ ${vaniComment}
           <button
             type="button"
             onClick={handleCopy}
+            title="Copia il codice AutoLISP negli appunti"
             className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-xs font-semibold text-zinc-900 hover:border-zinc-950 transition-colors"
           >
             {copied ? <Check size={13} className="text-emerald-700" /> : <Copy size={13} />}
@@ -155,6 +188,7 @@ ${vaniComment}
           <button
             type="button"
             onClick={handleDownload}
+            title="Scarica il file Roma_DT_Tools.lsp da caricare con APPLOAD"
             className="inline-flex items-center gap-1.5 rounded-lg bg-zinc-950 px-3 py-1.5 text-xs font-semibold text-white hover:bg-zinc-800 transition-colors"
           >
             <Download size={13} />

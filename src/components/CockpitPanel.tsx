@@ -1,401 +1,689 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
   Calculator,
   Sparkles,
+  FileCheck2,
   ShieldCheck,
-  AlertTriangle,
+  Edit3,
+  Check,
+  X,
+  FolderArchive,
   CheckCircle2,
-  Compass,
-  Trees,
-  FileSearch,
-  ExternalLink,
+  Circle,
 } from 'lucide-react';
-import { useStore, EMPTY_VANI, EMPTY_VOCI } from '@/lib/store';
-import { calcolaRiepilogoEconomico } from '@/lib/economia';
+import { useStore, useAttiva } from '@/lib/store';
 import type { SectionId } from '@/components/Sidebar';
-import type { DettagliProcedimento } from '@/modules/DueDiligence';
-
-const EMPTY_STEPS: boolean[] = [false, false, false, false, false, false];
-
-type AgentMode = 'generale' | 'urbanistica' | 'ambiente';
 
 interface CockpitPanelProps {
-  activeSection: SectionId;
-  onSelectSection: (s: SectionId) => void;
+  activeSection?: SectionId;
+  onSelectSection?: (section: SectionId) => void;
 }
 
+const STEP_LABELS = [
+  '1. Due Diligence & PRG',
+  '2. Audit & RAI',
+  '3. Abachi Vani & Infissi',
+  '4. Computo Metrico',
+  '5. Cronoprogramma',
+  '6. Relazione SUET',
+] as const;
+
+const NUMERO_VANI_STIMA_PREDEFINITO = 7;
+const SUPERFICIE_MQ_STIMA_PREDEFINITA = 72.8;
+const TARIFFA_MQ_STIMA_PREDEFINITA = 305;
+const ONERI_SICUREZZA_STIMA_PREDEFINITI = 1820;
+
+const toNum = (val: unknown): number => {
+  if (typeof val === 'number') return Number.isFinite(val) ? val : 0;
+  if (typeof val === 'string' && val.trim() !== '') {
+    const cleaned = val
+      .replace(/€/g, '')
+      .replace(/\s+/g, '')
+      .replace(/\.(?=\d{3}(?:,|$))/g, '')
+      .replace(',', '.');
+    const parsed = parseFloat(cleaned);
+    return Number.isFinite(parsed) ? parsed : 0;
+  }
+  return 0;
+};
+
+const formatEuroIntero = (val: number): string => {
+  const rounded = Math.round(Number.isFinite(val) ? val : 0);
+  return `${rounded.toLocaleString('it-IT')} €`;
+};
+
+const formatMq = (val: number): string => {
+  const safe = Number.isFinite(val) ? val : 0;
+  return `${safe.toLocaleString('it-IT', {
+    minimumFractionDigits: Number.isInteger(safe) ? 0 : 1,
+    maximumFractionDigits: 2,
+  })} m²`;
+};
+
+const extractVociArray = (raw: unknown): any[] => {
+  if (Array.isArray(raw)) return raw;
+  if (raw && typeof raw === 'object') {
+    const obj = raw as Record<string, unknown>;
+    for (const key of ['voci', 'items', 'righe', 'data', 'list']) {
+      if (Array.isArray(obj[key])) return obj[key] as any[];
+    }
+  }
+  return [];
+};
+
+const getVoceImporto = (v: any): number => {
+  if (!v || typeof v !== 'object') return 0;
+  const diretto = toNum(
+    v.importo ?? v.totale ?? v.importoTotale ?? v.importo_totale ?? v.totaleVoce
+  );
+  if (diretto > 0) return diretto;
+  const qta = toNum(v.quantita ?? v.qta ?? v.quantità ?? v.qty ?? v.numero ?? 1);
+  const pu = toNum(
+    v.prezzoUnitario ??
+      v.prezzo_unitario ??
+      v.prezzo ??
+      v.pu ??
+      v.tariffa ??
+      v.prezzoUnitarioEuro
+  );
+  return qta * pu;
+};
+
+const isVoceSicurezza = (v: any): boolean => {
+  if (!v || typeof v !== 'object') return false;
+  if (v.sicurezza === true || v.isSicurezza === true || v.oneriSicurezza === true) return true;
+  if (typeof v.sicurezza === 'string') {
+    const s = v.sicurezza.trim().toLowerCase();
+    if (s === 'true' || s === 'si' || s === 'sì' || s === '1' || s === 'sicurezza') return true;
+  }
+  const testo = `${v.categoria ?? ''} ${v.wbs ?? ''} ${v.capitolo ?? ''} ${v.codice ?? ''} ${
+    v.descrizione ?? ''
+  }`.toLowerCase();
+  return testo.includes('sicurezza') || testo.includes('psc') || testo.includes('dpcm sicurezza');
+};
+
 export function CockpitPanel({ activeSection, onSelectSection }: CockpitPanelProps) {
-  const attivaId = useStore((s) => s.attivaId);
-  const commessa = useStore((s) => s.commesse.find((c) => c.id === s.attivaId));
-  const vani = useStore((s) => (s.attivaId ? s.vani?.[s.attivaId] ?? EMPTY_VANI : EMPTY_VANI));
-  const voci = useStore((s) => (s.attivaId ? s.voci?.[s.attivaId] ?? EMPTY_VOCI : EMPTY_VOCI));
-  const steps = useStore((s) => (attivaId ? s.steps?.[attivaId] ?? EMPTY_STEPS : EMPTY_STEPS));
+  const attivaHook = (useAttiva?.() ?? {}) as { commessa?: any; commessaAttiva?: any };
+  const commessa = attivaHook.commessa ?? attivaHook.commessaAttiva ?? null;
 
-  const [agentMode, setAgentMode] = useState<AgentMode>('generale');
+  const vaniRaw = useStore((s: any) => {
+    if (!commessa) return [];
+    const perCommessa = s?.vani?.[commessa.id];
+    if (Array.isArray(perCommessa) && perCommessa.length > 0) return perCommessa;
+    if (Array.isArray(commessa?.vani) && commessa.vani.length > 0) return commessa.vani;
+    return Array.isArray(perCommessa) ? perCommessa : [];
+  });
 
-  const stats = useMemo(() => {
-    const eco = calcolaRiepilogoEconomico(voci, vani);
-    const incidenzaMq = eco.superficieTotale > 0 ? eco.totaleGenerale / eco.superficieTotale : 0;
+  const vociRaw = useStore((s: any) => {
+    if (!commessa) return [];
+    const sources = [
+      s?.voci?.[commessa.id],
+      s?.vociComputo?.[commessa.id],
+      s?.computo?.[commessa.id],
+      commessa?.vociComputo,
+      commessa?.voci,
+    ];
+    for (const src of sources) {
+      const arr = extractVociArray(src);
+      if (arr.length > 0) return arr;
+    }
+    return [];
+  });
 
-    const raiCritici = vani.filter((v) => {
-      const sup = Number(v.superficie) || 0;
-      const fin = Number(v.superfFinestrata) || 0;
-      if (sup <= 0) return false;
-      return fin / sup < 1 / 8 && !v.vmc;
-    }).length;
-
-    const stepCompletati = (steps ?? []).slice(0, 6).filter(Boolean).length;
-    const haDatiCatastali = Boolean(
-      commessa?.foglio?.trim() || commessa?.particella?.trim() || commessa?.subalterno?.trim()
+  const rawSteps = useStore((s: any) => {
+    if (!commessa) return undefined;
+    return (
+      s?.steps?.[commessa.id] ??
+      s?.stepCompletati?.[commessa.id] ??
+      s?.statoStep?.[commessa.id] ??
+      commessa?.steps
     );
+  });
+
+  const aggiornaCommessa = useStore((s: any) => s?.aggiornaCommessa);
+  const toggleStep = useStore((s: any) => s?.toggleStep);
+
+  const [assistenteTab, setAssistenteTab] = useState<'generale' | 'urbanistica' | 'ambiente'>(
+    'generale'
+  );
+  const [editingDD, setEditingDD] = useState(false);
+
+  const [catastoForm, setCatastoForm] = useState('');
+  const [titoloForm, setTitoloForm] = useState('');
+  const [vincoloForm, setVincoloForm] = useState('');
+  const [impresaForm, setImpresaForm] = useState('');
+  const [soprintendenzaForm, setSoprintendenzaForm] = useState('');
+  const [noteDDForm, setNoteDDForm] = useState('');
+
+  useEffect(() => {
+    if (!commessa) return;
+    setCatastoForm(commessa.datiCatastali ?? commessa.catasto ?? 'T1 · Dati censiti');
+    setTitoloForm(
+      commessa.titoloAbilitativo ?? commessa.titoloEdilizio ?? 'Manutenzione Straordinaria CILA'
+    );
+    setVincoloForm(commessa.vincoloPaesaggistico ?? commessa.vincolo ?? 'Soprintendenza');
+    setImpresaForm(commessa.impresaEsecutrice ?? commessa.impresa ?? '');
+    setSoprintendenzaForm(commessa.estremiSoprintendenza ?? commessa.soprintendenza ?? '');
+    setNoteDDForm(commessa.noteTecniche ?? commessa.noteDueDiligence ?? '');
+    setEditingDD(false);
+  }, [commessa?.id]);
+
+  const vaniList = Array.isArray(vaniRaw) ? vaniRaw : [];
+  const vociList = Array.isArray(vociRaw) ? vociRaw : [];
+
+  const mqCalcolatiDaVani = useMemo(
+    () =>
+      vaniList.reduce(
+        (acc: number, v: any) =>
+          acc + toNum(v?.superficie ?? v?.sup ?? v?.mq ?? v?.area ?? v?.superficieMq),
+        0
+      ),
+    [vaniList]
+  );
+
+  const stimaEconomica = useMemo(() => {
+    const haVaniReali = vaniList.length > 0 && mqCalcolatiDaVani > 0;
+    const numeroVani = haVaniReali ? vaniList.length : NUMERO_VANI_STIMA_PREDEFINITO;
+    const superficieMq = haVaniReali ? mqCalcolatiDaVani : SUPERFICIE_MQ_STIMA_PREDEFINITA;
+    const tariffaMq = TARIFFA_MQ_STIMA_PREDEFINITA;
+    const lavoriMisura = Math.round(superficieMq * tariffaMq);
+    const oneriSicurezza = ONERI_SICUREZZA_STIMA_PREDEFINITI;
+    const totaleStimato = lavoriMisura + oneriSicurezza;
 
     return {
-      eco,
-      nVani: vani.length,
-      incidenzaMq,
-      raiCritici,
-      stepCompletati,
-      haDatiCatastali,
+      numeroVani,
+      superficieMq,
+      tariffaMq,
+      lavoriMisura,
+      oneriSicurezza,
+      totaleStimato,
+      isStimaDaVani: haVaniReali,
     };
-  }, [vani, voci, steps, commessa]);
+  }, [vaniList.length, mqCalcolatiDaVani]);
 
-  const formatEuro = (val: number) =>
-    new Intl.NumberFormat('it-IT', {
-      style: 'currency',
-      currency: 'EUR',
-      maximumFractionDigits: 0,
-    }).format(val);
-
-  const titolo = commessa?.titolo?.trim() || 'Commessa Attiva';
-  const tipologia = commessa?.tipologia ?? 'Manutenzione Straordinaria CILA';
-  const tessuto = commessa?.tessutoPRG ?? 'T1';
-  const municipio = commessa?.municipio?.trim() || 'Roma Capitale';
-  const haVincolo = Boolean(commessa?.vincoloSoprintendenza);
-  const haCartaQualita = Boolean(commessa?.cartaQualita);
-  const indirizzo = commessa?.indirizzo?.trim() || 'Via del Boschetto, 72, 00184 Roma RM';
-  const formapsUrl = `https://www.formaps.it/?q=${encodeURIComponent(indirizzo)}`;
-
-  const dettagli = ((commessa as unknown as { dettagliProcedimento?: DettagliProcedimento })
-    ?.dettagliProcedimento ?? {}) as DettagliProcedimento;
-
-  const agentNotes = useMemo(() => {
-    const combinato = `${tipologia} ${titolo}`.toLowerCase();
-    const isFrazionamento = combinato.includes('frazionamento');
-    const isCilaOrLibera =
-      !isFrazionamento &&
-      (tipologia.includes('CILA') || tipologia.includes('Libera'));
-    const isScia = !isFrazionamento && tipologia.includes('SCIA');
-    const isEdificazione =
-      !isFrazionamento &&
-      (tipologia.includes('Permesso di Costruire') ||
-        tipologia.includes('Nuova Edificazione'));
-
-    const hasTitoloLegittimante = Boolean(dettagli.titoloLegittimante?.trim());
-    const hasDocfa = Boolean(dettagli.aggiornamentoCatastale?.trim());
-    const hasImpresa = Boolean(dettagli.impresaEsecutrice?.trim());
-    const hasAttoSoprintendenza = Boolean(dettagli.attoSoprintendenza?.trim());
-    const hasAmbitoCq = Boolean(dettagli.ambitoCartaQualita?.trim());
-
-    if (agentMode === 'urbanistica') {
-      const notaTitolo = isFrazionamento
-        ? `Procedimento ${tipologia} (${municipio}): verifica ammissibilità del frazionamento nel tessuto ${tessuto}${dettagli.unitaRisultanti?.trim() ? ` (${dettagli.unitaRisultanti.trim()})` : ''}, autonomia impiantistica e monetizzazione standard.`
-        : isEdificazione
-          ? `Procedimento ${tipologia} (${municipio}): riscontra indici urbanistici${dettagli.sulVolumeProgetto?.trim() ? ` [${dettagli.sulVolumeProgetto.trim()}]` : ''}, distacchi e contributo di costruzione nel tessuto ${tessuto}.`
-          : isScia
-            ? `Procedimento ${tipologia} (${municipio}): verifica coerenza con le NTA del tessuto ${tessuto}, sagoma/prospetti e profili strutturali.`
-            : `Procedimento ${tipologia} (${municipio}): verifica che le opere interne restino nel perimetro consentito nel tessuto ${tessuto} senza alterare parti strutturali o prospetti.`;
-
-      const notaLegittimita =
-        hasTitoloLegittimante && hasDocfa
-          ? `Stato legittimo censito (${dettagli.titoloLegittimante!.trim()}) e aggiornamento catastale definito (${dettagli.aggiornamentoCatastale!.trim()}).`
-          : `Completa in Due Diligence ${!hasTitoloLegittimante ? 'il precedente edilizio legittimante (art. 9-bis D.P.R. 380/2001)' : ''}${!hasTitoloLegittimante && !hasDocfa ? ' e ' : ''}${!hasDocfa ? "l'aggiornamento DOCFA a fine lavori (L. 122/2010)" : ''}.`;
-
-      const notaVincoli = haVincolo
-        ? hasAttoSoprintendenza
-          ? `Vincolo D.Lgs 42/2004 attivo: riferimento Soprintendenza registrato (${dettagli.attoSoprintendenza!.trim()}). Verifica prescrizioni operative.`
-          : 'Vincolo D.Lgs 42/2004 attivo: inserisci in Due Diligence tipologia di tutela ed estremi autorizzazione/parere Soprintendenza.'
-        : `Nessun vincolo D.Lgs 42/2004 flaggato: verifica su Formaps.it eventuali fasce di rispetto o prescrizioni del ${municipio}.`;
-
-      return [notaTitolo, notaLegittimita, notaVincoli];
+  const computoInseritoStats = useMemo(() => {
+    let lavori = 0;
+    let sicurezza = 0;
+    for (const v of vociList) {
+      const imp = getVoceImporto(v);
+      if (isVoceSicurezza(v)) {
+        sicurezza += imp;
+      } else {
+        lavori += imp;
+      }
     }
+    return {
+      count: vociList.length,
+      lavori,
+      sicurezza,
+      totale: lavori + sicurezza,
+    };
+  }, [vociList]);
 
-    if (agentMode === 'ambiente') {
-      const notaAmbienteTitolo =
-        isEdificazione || isFrazionamento
-          ? `Ambiente & ${tipologia} (${municipio}): cura invarianza idraulica, permeabilità dei suoli (DAC 90/2026 & REC Roma), dotazioni impiantistiche e gestione rifiuti (D.Lgs. 152/2006).`
-          : `Ambiente & ${tipologia} (${municipio}): verifica RAI (>= 1/8) o VMC per locali/bagni ciechi, requisiti termo-igrometrici e conferimento rifiuti di cantiere con FIR (D.Lgs. 152/2006).`;
+  const stepsStatus = useMemo(
+    () => Array.from({ length: 6 }, (_, idx) => Boolean(rawSteps?.[idx])),
+    [rawSteps]
+  );
 
-      const notaCq = haCartaQualita
-        ? hasAmbitoCq
-          ? `Carta per la Qualità attiva (${dettagli.ambitoCartaQualita!.trim()}): verifica coerenza di materiali, infissi e permeabilità con le prescrizioni PRG.`
-          : 'Carta per la Qualità attiva: specifica in Due Diligence ambito e prescrizioni su materiali, infissi e permeabilità.'
-        : `Sicurezza cantiere (D.Lgs. 81/2008): ${hasImpresa ? `impresa ${dettagli.impresaEsecutrice!.trim()} censita — verifica POS/DURC e nomina CSP/CSE.` : 'inserisci impresa esecutrice e posizione CSP/CSE in Due Diligence.'}`;
+  if (!commessa) {
+    return (
+      <div className="rounded-2xl bg-zinc-950 text-zinc-100 border border-zinc-800 p-5 text-xs text-zinc-400">
+        Nessuna commessa attiva selezionata.
+      </div>
+    );
+  }
 
-      return [
-        notaAmbienteTitolo,
-        notaCq,
-        isCilaOrLibera
-          ? 'In regime CILA/Edilizia Libera cura ventilazione/VMC, conformità impianti D.M. 37/08 e tracciabilità rifiuti inerti.'
-          : 'Allinea verifiche ambientali, abachi vani e voci del Prezzario Regionale del Lazio nella relazione SUET.',
-      ];
+  const goTo = (section: SectionId) => {
+    onSelectSection?.(section);
+  };
+
+  const handleToggleStep = (idx: number) => {
+    if (typeof toggleStep === 'function') {
+      toggleStep(commessa.id, idx);
+      return;
     }
+    useStore.setState((prev: any) => {
+      const baseArr =
+        prev?.steps?.[commessa.id] ??
+        prev?.stepCompletati?.[commessa.id] ??
+        prev?.statoStep?.[commessa.id] ??
+        [];
+      const currentArr = Array.from({ length: 6 }, (_, i) => Boolean(baseArr?.[i]));
+      currentArr[idx] = !currentArr[idx];
+      return {
+        ...prev,
+        steps: {
+          ...(prev?.steps ?? {}),
+          [commessa.id]: currentArr,
+        },
+      };
+    });
+  };
 
-    const notaGeneraleTitolo = isFrazionamento
-      ? `${tipologia} · ${municipio} ("${titolo}"): allinea unità risultanti, verifiche RAI/VMC per singola U.I.U., catasto e bozza SUET.`
-      : isEdificazione
-        ? `${tipologia} · ${municipio} ("${titolo}"): coordina parametri urbanistici, contributo di costruzione, invarianza idraulica e quadro economico.`
-        : isScia
-          ? `${tipologia} · ${municipio} ("${titolo}"): riscontra elaborati grafici, profili strutturali/prospettici, stato legittimo e tessuto ${tessuto}.`
-          : `${tipologia} · ${municipio} ("${titolo}"): riscontra visura/planimetria catastale, assenza parti strutturali e tessuto ${tessuto}.`;
+  const handleSalvaDD = (e: FormEvent) => {
+    e.preventDefault();
+    const patch = {
+      catasto: catastoForm.trim() || 'T1 · Dati censiti',
+      datiCatastali: catastoForm.trim() || 'T1 · Dati censiti',
+      titoloEdilizio: titoloForm.trim() || 'Manutenzione Straordinaria CILA',
+      titoloAbilitativo: titoloForm.trim() || 'Manutenzione Straordinaria CILA',
+      vincolo: vincoloForm.trim() || 'Soprintendenza',
+      vincoloPaesaggistico: vincoloForm.trim() || 'Soprintendenza',
+      impresaEsecutrice: impresaForm.trim(),
+      estremiSoprintendenza: soprintendenzaForm.trim(),
+      noteDueDiligence: noteDDForm.trim(),
+      noteTecniche: noteDDForm.trim(),
+    };
 
-    const azioniMancanti: string[] = [];
-    if (!stats.haDatiCatastali) azioniMancanti.push('Fg./Part./Sub.');
-    if (!hasTitoloLegittimante) azioniMancanti.push('titolo legittimante');
-    if (!hasImpresa) azioniMancanti.push('impresa esecutrice');
-    if (haVincolo && !hasAttoSoprintendenza) azioniMancanti.push('estremi Soprintendenza');
+    if (typeof aggiornaCommessa === 'function') {
+      aggiornaCommessa(commessa.id, patch);
+    } else {
+      useStore.setState((prev: any) => ({
+        ...prev,
+        commesse: Array.isArray(prev?.commesse)
+          ? prev.commesse.map((c: any) => (c.id === commessa.id ? { ...c, ...patch } : c))
+          : prev?.commesse,
+        commessaAttiva:
+          prev?.commessaAttiva?.id === commessa.id
+            ? { ...prev.commessaAttiva, ...patch }
+            : prev?.commessaAttiva,
+      }));
+    }
+    setEditingDD(false);
+  };
 
-    const notaAzioni =
-      azioniMancanti.length > 0
-        ? `Da completare in Due Diligence: ${azioniMancanti.join(', ')}.`
-        : haVincolo
-          ? `Due Diligence allineata con vincolo D.Lgs 42/2004 (${dettagli.attoSoprintendenza!.trim()}): verifica coerenza prescrizioni prima dell'avvio lavori.`
-          : 'Anagrafica Due Diligence, stato legittimo e impresa esecutrice allineati per la relazione SUET.';
+  const titoloCommessa = commessa.titolo || 'Ristrutturazione Appartamento Centro Storico';
+  const municipioLabel = commessa.municipio || 'Municipio I';
+  const titoloAbilitativoLabel =
+    commessa.titoloAbilitativo ?? commessa.titoloEdilizio ?? 'Manutenzione Straordinaria CILA';
+  const catastoLabel = commessa.datiCatastali ?? commessa.catasto ?? 'T1 · Dati censiti';
+  const vincoloLabel = commessa.vincoloPaesaggistico ?? commessa.vincolo ?? 'Soprintendenza';
 
-    return [
-      notaGeneraleTitolo,
-      notaAzioni,
-      'Allinea dati di Due Diligence, abachi vani, verifiche RAI e voci del Prezzario Regionale del Lazio prima del deposito.',
-    ];
-  }, [
-    agentMode,
-    tipologia,
-    titolo,
-    tessuto,
-    municipio,
-    haVincolo,
-    haCartaQualita,
-    dettagli,
-    stats.haDatiCatastali,
-  ]);
-
-  const badgeEconomico =
-    stats.eco.modalita === 'computo'
-      ? `Da Computo (${stats.eco.numeroVoci} voci)`
-      : stats.eco.modalita === 'stima'
-        ? 'Stima da Audit mq'
-        : 'Prezzario Lazio';
+  const completatiCount = stepsStatus.filter(Boolean).length;
 
   return (
     <div className="space-y-4">
-      <section className="rounded-xl bg-zinc-950 border border-zinc-800 text-zinc-100 p-4 sm:p-5 shadow-sm">
-        <div className="flex items-center justify-between gap-2 pb-3 border-b border-zinc-800">
+      <section className="rounded-2xl bg-zinc-950 text-zinc-100 border border-zinc-800 p-4 sm:p-5 shadow-md space-y-4">
+        <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <Calculator size={15} className="text-zinc-200" />
-            <h2 className="text-xs font-mono font-semibold uppercase tracking-wider text-white">
-              Quadro Economico Live
+            <Calculator size={15} className="text-zinc-300 shrink-0" />
+            <h2 className="text-[11px] font-mono font-bold uppercase tracking-wider text-zinc-200">
+              QUADRO ECONOMICO LIVE
             </h2>
           </div>
+
           <span
-            className={`text-[10px] font-mono px-2 py-0.5 rounded border ${
-              stats.eco.modalita === 'stima'
-                ? 'bg-amber-950/60 border-amber-700/80 text-amber-200'
-                : 'bg-zinc-800 border-zinc-600/80 text-zinc-100'
+            title={
+              stimaEconomica.isStimaDaVani
+                ? 'Stima calcolata dinamicamente sui metri quadri dei vani inseriti'
+                : 'Stima parametrica calcolata su 72,8 m² e 7 vani tipo (305 €/m²)'
+            }
+            className="inline-flex items-center rounded-md bg-zinc-900 border border-zinc-700 px-2.5 py-1 text-[10px] font-mono font-semibold text-zinc-200"
+          >
+            {stimaEconomica.isStimaDaVani ? 'Stima da Vani mq' : 'Stima da Audit mq'}
+          </span>
+        </div>
+
+        <div className="flex items-baseline justify-between gap-3 pt-0.5">
+          <span className="text-xs text-zinc-400">Totale Stimato (IVA escl.)</span>
+          <span className="text-2xl sm:text-[26px] font-mono font-bold tracking-tight text-white tabular-nums">
+            {formatEuroIntero(stimaEconomica.totaleStimato)}
+          </span>
+        </div>
+
+        <div className="grid grid-cols-2 gap-2.5">
+          <div className="rounded-xl bg-zinc-900/90 border border-zinc-800 p-3 space-y-1">
+            <div className="text-[10px] font-mono uppercase tracking-wider text-zinc-400">
+              LAVORI A MISURA
+            </div>
+            <div className="text-sm sm:text-base font-mono font-bold text-white tabular-nums">
+              {formatEuroIntero(stimaEconomica.lavoriMisura)}
+            </div>
+          </div>
+
+          <div className="rounded-xl bg-zinc-900/90 border border-zinc-800 p-3 space-y-1">
+            <div className="text-[10px] font-mono uppercase tracking-wider text-amber-300/90">
+              ONERI SICUREZZA
+            </div>
+            <div className="text-sm sm:text-base font-mono font-bold text-amber-300 tabular-nums">
+              {stimaEconomica.oneriSicurezza.toLocaleString('it-IT')} €
+            </div>
+          </div>
+        </div>
+
+        <div className="pt-2.5 border-t border-zinc-800/90 flex items-center justify-between gap-2 text-xs">
+          <span className="text-zinc-400 tabular-nums">
+            Superficie ({stimaEconomica.numeroVani} vani)
+          </span>
+          <span className="font-mono font-medium text-zinc-200 tabular-nums">
+            {formatMq(stimaEconomica.superficieMq)} ({stimaEconomica.tariffaMq} €/m²)
+          </span>
+        </div>
+
+        {computoInseritoStats.count > 0 && (
+          <div className="rounded-xl bg-zinc-900/70 border border-zinc-800/80 px-3 py-2 flex items-center justify-between gap-2 text-[11px] font-mono">
+            <span className="text-zinc-400">
+              Voci Prezzario in tabella ({computoInseritoStats.count})
+            </span>
+            <span className="text-emerald-300 font-semibold tabular-nums">
+              {formatEuroIntero(computoInseritoStats.totale)}
+            </span>
+          </div>
+        )}
+
+        <div className="grid grid-cols-2 gap-2 pt-0.5">
+          <button
+            type="button"
+            onClick={() => goTo('computo')}
+            title="Apri il Computo Metrico Estimativo con il Prezzario Regionale del Lazio"
+            className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition-colors border ${
+              activeSection === 'computo'
+                ? 'bg-white text-zinc-950 border-white'
+                : 'bg-zinc-900 text-zinc-100 border-zinc-700 hover:bg-zinc-800 hover:text-white'
             }`}
           >
-            {badgeEconomico}
-          </span>
-        </div>
+            <Calculator size={13} />
+            <span>Computo Metrico</span>
+          </button>
 
-        <div className="pt-3.5 flex items-baseline justify-between gap-2">
-          <span className="text-xs text-zinc-300">
-            {stats.eco.modalita === 'computo'
-              ? 'Totale Computo (IVA escl.)'
-              : 'Totale Stimato (IVA escl.)'}
-          </span>
-          <span className="text-2xl font-mono font-bold text-white tabular-nums">
-            {formatEuro(stats.eco.totaleGenerale)}
-          </span>
-        </div>
-
-        <div className="mt-3.5 grid grid-cols-2 gap-2.5">
-          <div className="rounded-lg bg-zinc-800 border border-zinc-600/80 p-2.5">
-            <span className="block text-[10px] font-mono uppercase text-zinc-300">
-              Lavori a misura
-            </span>
-            <span className="block text-sm font-mono font-semibold text-white mt-0.5 tabular-nums">
-              {formatEuro(stats.eco.importoLavori)}
-            </span>
-          </div>
-          <div className="rounded-lg bg-zinc-800 border border-zinc-600/80 p-2.5">
-            <span className="block text-[10px] font-mono uppercase text-zinc-300">
-              Oneri Sicurezza
-            </span>
-            <span className="block text-sm font-mono font-semibold text-amber-300 mt-0.5 tabular-nums">
-              {formatEuro(stats.eco.oneriSicurezza)}
-            </span>
-          </div>
-        </div>
-
-        <div className="mt-3 pt-3 border-t border-zinc-800 flex items-center justify-between text-xs font-mono text-zinc-200">
-          <span>Superficie ({stats.nVani} vani)</span>
-          <span className="text-white tabular-nums">
-            {stats.eco.superficieTotale > 0
-              ? `${stats.eco.superficieTotale.toFixed(1)} m² (${formatEuro(stats.incidenzaMq)}/m²)`
-              : '0,0 m²'}
-          </span>
+          <button
+            type="button"
+            onClick={() => goTo('documenti')}
+            title="Apri il Cassetto Documentale per caricare file CSV, visure o planimetrie"
+            className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition-colors border ${
+              activeSection === 'documenti'
+                ? 'bg-white text-zinc-950 border-white'
+                : 'bg-zinc-900 text-zinc-100 border-zinc-700 hover:bg-zinc-800 hover:text-white'
+            }`}
+          >
+            <FolderArchive size={13} />
+            <span>Cassetto &amp; Dati</span>
+          </button>
         </div>
       </section>
 
-      <section className="rounded-xl bg-zinc-950 border border-zinc-800 text-zinc-100 p-4 sm:p-5 shadow-sm">
-        <div className="flex items-start justify-between gap-2 pb-3 border-b border-zinc-800">
-          <div className="flex items-center gap-2">
-            <Sparkles size={15} className="text-zinc-100 shrink-0" />
-            <div>
-              <h2 className="text-xs font-mono font-semibold uppercase tracking-wider text-white">
-                Assistente Tecnico
+      <section className="rounded-2xl bg-zinc-950 text-zinc-100 border border-zinc-800 p-4 sm:p-5 shadow-md space-y-3.5">
+        <div className="flex items-start justify-between gap-2">
+          <div className="flex items-start gap-2 min-w-0">
+            <Sparkles size={15} className="text-zinc-300 shrink-0 mt-0.5" />
+            <div className="min-w-0">
+              <h2 className="text-[11px] font-mono font-bold uppercase tracking-wider text-white">
+                ASSISTENTE TECNICO
               </h2>
-              <p className="text-[11px] font-mono text-zinc-400">
-                {tipologia} · {municipio} · PRG Roma
+              <p className="text-[11px] text-zinc-400 truncate mt-0.5">
+                {titoloAbilitativoLabel} · {municipioLabel} · PRG Roma
               </p>
             </div>
           </div>
         </div>
 
-        <div className="mt-3 grid grid-cols-3 gap-1 rounded-lg bg-zinc-800 p-1 border border-zinc-600/80 text-[11px] font-mono">
+        <div className="grid grid-cols-3 gap-1.5 rounded-xl bg-zinc-900 p-1 border border-zinc-800">
           <button
             type="button"
-            onClick={() => setAgentMode('generale')}
-            className={`py-1.5 px-2 rounded-md transition-colors truncate ${
-              agentMode === 'generale'
-                ? 'bg-white text-zinc-950 font-semibold'
-                : 'text-zinc-200 hover:text-white'
+            onClick={() => setAssistenteTab('generale')}
+            title="Mostra indicazioni operative generali su CILA, catasto e allineamento elaborati"
+            className={`rounded-lg py-1.5 text-xs font-semibold transition-colors ${
+              assistenteTab === 'generale'
+                ? 'bg-white text-zinc-950 shadow-xs'
+                : 'text-zinc-300 hover:text-white'
             }`}
           >
             Generale
           </button>
           <button
             type="button"
-            onClick={() => setAgentMode('urbanistica')}
-            className={`py-1.5 px-2 rounded-md inline-flex items-center justify-center gap-1 transition-colors truncate ${
-              agentMode === 'urbanistica'
-                ? 'bg-white text-zinc-950 font-semibold'
-                : 'text-zinc-200 hover:text-white'
+            onClick={() => setAssistenteTab('urbanistica')}
+            title="Mostra verifiche urbanistiche PRG Roma Capitale, RAI e norme igienico-sanitarie"
+            className={`rounded-lg py-1.5 text-xs font-semibold transition-colors ${
+              assistenteTab === 'urbanistica'
+                ? 'bg-white text-zinc-950 shadow-xs'
+                : 'text-zinc-300 hover:text-white'
             }`}
           >
-            <Compass size={11} />
-            <span>Urbanistica</span>
+            Urbanistica
           </button>
           <button
             type="button"
-            onClick={() => setAgentMode('ambiente')}
-            className={`py-1.5 px-2 rounded-md inline-flex items-center justify-center gap-1 transition-colors truncate ${
-              agentMode === 'ambiente'
-                ? 'bg-white text-zinc-950 font-semibold'
-                : 'text-zinc-200 hover:text-white'
+            onClick={() => setAssistenteTab('ambiente')}
+            title="Mostra verifiche su vincoli paesaggistici, Soprintendenza, VMC e impianti"
+            className={`rounded-lg py-1.5 text-xs font-semibold transition-colors ${
+              assistenteTab === 'ambiente'
+                ? 'bg-white text-zinc-950 shadow-xs'
+                : 'text-zinc-300 hover:text-white'
             }`}
           >
-            <Trees size={11} />
-            <span>Ambiente</span>
+            Ambiente
           </button>
         </div>
 
-        <div className="mt-3 space-y-2">
-          {agentNotes.map((nota, idx) => (
-            <div
-              key={idx}
-              className="rounded-lg bg-zinc-800 border border-zinc-600/80 px-3 py-2 text-xs text-zinc-100 leading-relaxed"
-            >
-              {nota}
+        {assistenteTab === 'generale' && (
+          <div className="space-y-2.5 text-xs">
+            <div className="rounded-xl bg-zinc-900/90 border border-zinc-800 p-3 text-zinc-200 leading-relaxed">
+              {titoloAbilitativoLabel} · {municipioLabel} (&ldquo;{titoloCommessa}&rdquo;):
+              riscontra visura/planimetria catastale, assenza parti strutturali e tessuto T1.
             </div>
-          ))}
+
+            <div className="rounded-xl bg-zinc-900/90 border border-zinc-800 p-3 text-zinc-200 leading-relaxed">
+              Da completare in Due Diligence: titolo legittimante, impresa esecutrice, estremi
+              Soprintendenza.
+            </div>
+
+            <div className="rounded-xl bg-zinc-900/90 border border-zinc-800 p-3 text-zinc-200 leading-relaxed">
+              Allinea dati di Due Diligence, abachi vani, verifiche RAI e voci del Prezzario
+              Regionale del Lazio prima del deposito.
+            </div>
+          </div>
+        )}
+
+        {assistenteTab === 'urbanistica' && (
+          <div className="space-y-2.5 text-xs">
+            <div className="rounded-xl bg-zinc-900/90 border border-zinc-800 p-3 text-zinc-200 leading-relaxed">
+              PRG Roma Capitale ({municipioLabel}): verifica coerenza destinazione d&apos;uso e
+              disciplina di tessuto prima della redazione della relazione asseverata SUET.
+            </div>
+            <div className="rounded-xl bg-zinc-900/90 border border-zinc-800 p-3 text-zinc-200 leading-relaxed">
+              Requisiti igienico-sanitari (DM 05/07/1975 e Regolamento Edilizio Roma): verifica RAI
+              ≥ 1/8, altezze minime e aerazione forzata / VMC per locali di servizio.
+            </div>
+          </div>
+        )}
+
+        {assistenteTab === 'ambiente' && (
+          <div className="space-y-2.5 text-xs">
+            <div className="rounded-xl bg-zinc-900/90 border border-zinc-800 p-3 text-zinc-200 leading-relaxed">
+              Vincoli e tutele ({vincoloLabel}): verifica eventuale autorizzazione o parere
+              preventivo prima dell&apos;avvio delle opere interne e degli impianti.
+            </div>
+            <div className="rounded-xl bg-zinc-900/90 border border-zinc-800 p-3 text-zinc-200 leading-relaxed">
+              Impianti e sicurezza (DM 37/08 · CEI 64-8): predisponi progetto/schema impianti e
+              oneri di sicurezza di cantiere coerenti con le lavorazioni previste.
+            </div>
+          </div>
+        )}
+
+        <div className="pt-1">
+          <button
+            type="button"
+            onClick={() => goTo('bozze')}
+            title="Apri la Relazione SUET per preparare e verificare la bozza di asseverazione"
+            className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 px-3.5 py-2.5 text-xs font-semibold text-white transition-colors"
+          >
+            <FileCheck2 size={14} className="text-zinc-300" />
+            <span>Apri Relazione SUET</span>
+          </button>
         </div>
       </section>
 
-      <section className="rounded-xl bg-zinc-950 border border-zinc-800 text-zinc-100 p-4 sm:p-5 shadow-sm">
-        <div className="flex items-center justify-between gap-2 pb-3 border-b border-zinc-800">
+      <section className="rounded-2xl bg-zinc-950 text-zinc-100 border border-zinc-800 p-4 sm:p-5 shadow-md space-y-3">
+        <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <ShieldCheck size={15} className="text-zinc-200" />
-            <h2 className="text-xs font-mono font-semibold uppercase tracking-wider text-white">
-              Due Diligence, Conformità &amp; Atti
+            <ShieldCheck size={15} className="text-zinc-300 shrink-0" />
+            <h2 className="text-[11px] font-mono font-bold uppercase tracking-wider text-white">
+              DUE DILIGENCE, CONFORMITÀ &amp; ATTI
             </h2>
           </div>
+
           <button
             type="button"
-            onClick={() => onSelectSection('due-diligence')}
-            className={`inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded border transition-colors ${
-              activeSection === 'due-diligence'
-                ? 'bg-white text-zinc-950 border-white font-semibold'
-                : 'bg-zinc-800 text-zinc-200 border-zinc-700 hover:text-white'
-            }`}
+            onClick={() => setEditingDD((v) => !v)}
+            title={
+              editingDD
+                ? 'Chiudi la modifica rapida dei dati di Due Diligence'
+                : 'Modifica rapidamente catasto, titolo edilizio, vincoli e impresa'
+            }
+            className="inline-flex items-center gap-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 px-2.5 py-1 text-[11px] font-medium text-zinc-200 transition-colors"
           >
-            <FileSearch size={10} />
-            <span>Scheda DD</span>
+            {editingDD ? <X size={12} /> : <Edit3 size={12} />}
+            <span>{editingDD ? 'Chiudi' : 'Scheda DD'}</span>
           </button>
         </div>
 
-        <div className="mt-3 space-y-2 text-xs">
-          <div className="rounded-lg bg-zinc-800 border border-zinc-700/90 px-3 py-2 flex items-center justify-between gap-2">
-            <span className="text-zinc-300">Catasto &amp; PRG</span>
-            <span className="font-mono text-white text-right">
-              {tessuto.split('—')[0].trim()} · {stats.haDatiCatastali ? 'Dati censiti' : 'Da completare'}
-            </span>
-          </div>
+        {!editingDD ? (
+          <div className="space-y-2 text-xs">
+            <div className="rounded-xl bg-zinc-900/90 border border-zinc-800/90 px-3 py-2.5 flex items-center justify-between gap-2">
+              <span className="text-zinc-400">Catasto &amp; PRG</span>
+              <span className="font-mono font-semibold text-white text-right">{catastoLabel}</span>
+            </div>
 
-          <div className="rounded-lg bg-zinc-800 border border-zinc-700/90 px-3 py-2 flex items-center justify-between gap-2">
-            <span className="text-zinc-300">Titolo Abilitativo</span>
-            <span className="font-mono text-white text-right">{tipologia}</span>
-          </div>
+            <div className="rounded-xl bg-zinc-900/90 border border-zinc-800/90 px-3 py-2.5 flex items-center justify-between gap-2">
+              <span className="text-zinc-400 shrink-0">Titolo Abilitativo</span>
+              <span className="font-semibold text-white text-right truncate">
+                {titoloAbilitativoLabel}
+              </span>
+            </div>
 
-          <div className="rounded-lg bg-zinc-800 border border-zinc-700/90 px-3 py-2 flex items-center justify-between gap-2">
-            <span className="text-zinc-300">Vincolo Paesaggistico</span>
-            {haVincolo ? (
-              <span className="inline-flex items-center gap-1 font-mono text-amber-300">
-                <AlertTriangle size={12} /> Soprintendenza
+            <div className="rounded-xl bg-zinc-900/90 border border-zinc-800/90 px-3 py-2.5 flex items-center justify-between gap-2">
+              <span className="text-zinc-400">Vincolo Paesaggistico</span>
+              <span className="font-semibold text-amber-300 text-right inline-flex items-center gap-1">
+                <span>⚠</span>
+                <span>{vincoloLabel}</span>
               </span>
-            ) : (
-              <span className="inline-flex items-center gap-1 font-mono text-emerald-300">
-                <CheckCircle2 size={12} /> Ordinario
-              </span>
+            </div>
+
+            {(commessa.impresaEsecutrice || commessa.estremiSoprintendenza) && (
+              <div className="rounded-xl bg-zinc-900/70 border border-zinc-800/80 px-3 py-2 space-y-1 text-[11px] text-zinc-300">
+                {commessa.impresaEsecutrice && (
+                  <div>
+                    <span className="text-zinc-400">Impresa:</span> {commessa.impresaEsecutrice}
+                  </div>
+                )}
+                {commessa.estremiSoprintendenza && (
+                  <div>
+                    <span className="text-zinc-400">Estremi vincolo:</span>{' '}
+                    {commessa.estremiSoprintendenza}
+                  </div>
+                )}
+              </div>
             )}
           </div>
+        ) : (
+          <form onSubmit={handleSalvaDD} className="space-y-2.5 text-xs pt-1">
+            <div>
+              <label className="block text-[11px] text-zinc-400 mb-1">Catasto &amp; PRG</label>
+              <input
+                type="text"
+                value={catastoForm}
+                onChange={(e) => setCatastoForm(e.target.value)}
+                className="w-full rounded-lg bg-zinc-900 border border-zinc-700 px-2.5 py-1.5 text-white focus:outline-none focus:border-white"
+              />
+            </div>
 
-          <div className="rounded-lg bg-zinc-800 border border-zinc-700/90 px-3 py-2 flex items-center justify-between gap-2">
-            <span className="text-zinc-300">Verifiche RAI</span>
-            <span
-              className={`inline-flex items-center gap-1 font-mono ${
-                stats.raiCritici > 0 ? 'text-amber-300' : 'text-emerald-300'
-              }`}
-            >
-              {stats.raiCritici > 0 ? (
-                <>
-                  <AlertTriangle size={12} /> {stats.raiCritici} da adeguare
-                </>
-              ) : (
-                <>
-                  <CheckCircle2 size={12} /> Conforme
-                </>
-              )}
-            </span>
+            <div>
+              <label className="block text-[11px] text-zinc-400 mb-1">Titolo Abilitativo</label>
+              <input
+                type="text"
+                value={titoloForm}
+                onChange={(e) => setTitoloForm(e.target.value)}
+                className="w-full rounded-lg bg-zinc-900 border border-zinc-700 px-2.5 py-1.5 text-white focus:outline-none focus:border-white"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[11px] text-zinc-400 mb-1">
+                Vincolo Paesaggistico / Tutela
+              </label>
+              <input
+                type="text"
+                value={vincoloForm}
+                onChange={(e) => setVincoloForm(e.target.value)}
+                className="w-full rounded-lg bg-zinc-900 border border-zinc-700 px-2.5 py-1.5 text-white focus:outline-none focus:border-white"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[11px] text-zinc-400 mb-1">Impresa Esecutrice</label>
+              <input
+                type="text"
+                value={impresaForm}
+                onChange={(e) => setImpresaForm(e.target.value)}
+                placeholder="Ragione sociale / P.IVA"
+                className="w-full rounded-lg bg-zinc-900 border border-zinc-700 px-2.5 py-1.5 text-white placeholder:text-zinc-500 focus:outline-none focus:border-white"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[11px] text-zinc-400 mb-1">
+                Estremi Soprintendenza / Atti
+              </label>
+              <input
+                type="text"
+                value={soprintendenzaForm}
+                onChange={(e) => setSoprintendenzaForm(e.target.value)}
+                placeholder="Protocollo o pratica"
+                className="w-full rounded-lg bg-zinc-900 border border-zinc-700 px-2.5 py-1.5 text-white placeholder:text-zinc-500 focus:outline-none focus:border-white"
+              />
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setEditingDD(false)}
+                title="Annulla le modifiche alla scheda Due Diligence"
+                className="rounded-lg px-3 py-1.5 text-xs text-zinc-400 hover:text-white"
+              >
+                Annulla
+              </button>
+              <button
+                type="submit"
+                title="Salva i dati di Due Diligence nella commessa attiva"
+                className="inline-flex items-center gap-1 rounded-lg bg-white px-3 py-1.5 text-xs font-semibold text-zinc-950 hover:bg-zinc-200"
+              >
+                <Check size={13} />
+                <span>Salva DD</span>
+              </button>
+            </div>
+          </form>
+        )}
+
+        <div className="pt-2 border-t border-zinc-800/90 space-y-1.5">
+          <div className="flex items-center justify-between text-[10px] font-mono uppercase tracking-wider text-zinc-400">
+            <span>Checklist Step Commessa</span>
+            <span className="tabular-nums text-zinc-300">{completatiCount}/6</span>
           </div>
-
-          <div className="rounded-lg bg-zinc-800 border border-zinc-700/90 px-3 py-2 flex items-center justify-between gap-2">
-            <span className="text-zinc-300">Iter 6 Step</span>
-            <span className="font-mono text-white tabular-nums">{stats.stepCompletati}/6</span>
-          </div>
-
-          <div className="pt-1 flex items-center justify-between text-[11px] font-mono text-zinc-400">
-            <span className="truncate">
-              {municipio} · {indirizzo}
-            </span>
-            <a
-              href={formapsUrl}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex items-center gap-1 text-zinc-200 hover:text-white shrink-0 ml-2"
-            >
-              <span>Formaps</span>
-              <ExternalLink size={11} />
-            </a>
+          <div className="grid grid-cols-1 gap-1">
+            {STEP_LABELS.map((label, idx) => {
+              const done = stepsStatus[idx];
+              return (
+                <button
+                  key={label}
+                  type="button"
+                  onClick={() => handleToggleStep(idx)}
+                  title={
+                    done
+                      ? `Segna "${label}" come non completato`
+                      : `Segna "${label}" come completato`
+                  }
+                  className="w-full flex items-center justify-between rounded-lg px-2 py-1 text-[11px] text-left hover:bg-zinc-900 transition-colors"
+                >
+                  <span className={done ? 'text-zinc-200' : 'text-zinc-400'}>{label}</span>
+                  {done ? (
+                    <CheckCircle2 size={13} className="text-emerald-400 shrink-0" />
+                  ) : (
+                    <Circle size={13} className="text-zinc-600 shrink-0" />
+                  )}
+                </button>
+              );
+            })}
           </div>
         </div>
       </section>

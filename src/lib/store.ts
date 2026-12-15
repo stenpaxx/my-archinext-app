@@ -1,441 +1,419 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
+import {
+  normalizzaVoceComputo,
+  type VoceComputoInput,
+  type Commessa,
+  type VerificaRAI,
+  type VoceComputo,
+} from './normalizers';
+import { caricaDaSupabase, sincronizzaCommessaSuSupabase } from './supabaseSync';
 
-export interface Commessa {
-  id: string;
-  codice: string;
-  titolo: string;
-  indirizzo?: string;
-  municipio?: string;
-  tipologia?: string;
-  foglio?: string;
-  particella?: string;
-  subalterno?: string;
-  categoriaCatastale?: string;
-  tessutoPRG?: string;
-  cartaQualita?: boolean;
-  vincoloSoprintendenza?: boolean;
-  dettagliProcedimento?: Record<string, string>;
-}
+export const EMPTY_VANI: unknown[] = [];
+export const EMPTY_VOCI: unknown[] = [];
+export const EMPTY_STEPS: boolean[] = [false, false, false, false, false, false];
 
-export interface Vano {
-  id: string;
-  nome: string;
-  destinazione: string;
-  superficie: number;
-  superfFinestrata?: number;
-  altezzaMedia: number;
-  vmc?: boolean;
-}
-
-export interface VoceComputo {
-  id: string;
-  codice?: string;
-  codicePrezzario?: string;
-  descrizione: string;
-  categoria?: string;
-  wbs?: string;
-  unitaMisura?: string;
-  um?: string;
-  quantita: number;
-  prezzoUnitario?: number;
-  prezzo?: number;
-  importo?: number;
-  oneriSicurezza?: boolean;
-  sicurezza?: boolean;
-}
-
-export interface EsitoImportDocumento {
-  riepilogo: string;
-  vaniEstratti: number;
-}
-
-export const EMPTY_VANI: Vano[] = [];
-export const EMPTY_VOCI: VoceComputo[] = [];
+type StepList = boolean[];
 
 interface AppState {
   commesse: Commessa[];
+  commessaAttiva: Commessa | null;
   attivaId: string;
-  vani: Record<string, Vano[]>;
-  voci: Record<string, VoceComputo[]>;
-  steps: Record<string, boolean[]>;
+  moduloAttivo: string;
+  steps: Record<string, StepList>;
+  vani: Record<string, unknown[]>;
+  voci: Record<string, unknown[]>;
+  isSyncing: boolean;
+
+  setModuloAttivo: (modulo: string) => void;
   selezionaCommessa: (id: string) => void;
-  creaCommessa: (payload: { titolo: string; indirizzo?: string }) => void;
-  aggiornaCommessa: (id: string, patch: Partial<Commessa>) => void;
+  creaCommessa: (nuova: Partial<Commessa> & { titolo?: string; indirizzo?: string }) => void;
+  aggiornaCommessa: (
+    idOrDati: string | Partial<Commessa>,
+    datiSeSecondo?: Partial<Commessa>
+  ) => void;
+  eliminaCommessa: (id: string) => void;
   toggleStep: (commessaId: string, stepIndex: number) => void;
-  aggiungiVano: (commessaId: string) => void;
-  aggiornaVano: (commessaId: string, vanoId: string, patch: Partial<Vano>) => void;
-  eliminaVano: (commessaId: string, vanoId: string) => void;
-  setVani: (commessaId: string, vani: Vano[]) => void;
-  importaDaDocumento: (
-    file: File,
-    opts: { commessaId: string; categoria: string; modalita: 'unisci' | 'sostituisci' }
-  ) => Promise<EsitoImportDocumento>;
-  aggiungiVoce: (commessaId: string) => void;
-  aggiornaVoce: (commessaId: string, voceId: string, patch: Partial<VoceComputo>) => void;
-  eliminaVoce: (commessaId: string, voceId: string) => void;
-  setVoci: (commessaId: string, voci: VoceComputo[]) => void;
+  setStepStato: (commessaId: string, stepIndex: number, completato: boolean) => void;
+
+  aggiungiVerificaRAI: (verifica: VerificaRAI) => void;
+  rimuoviVerificaRAI: (id: string) => void;
+
+  aggiungiVoceComputo: (voce: VoceComputoInput) => void;
+  aggiornaVoceComputo: (id: string, dati: Partial<VoceComputoInput>) => void;
+  rimuoviVoceComputo: (id: string) => void;
+
+  caricaCommesseCloud: () => Promise<void>;
+  salvaCommessaCloud: () => Promise<boolean>;
 }
 
-const INITIAL_COMMESSE: Commessa[] = [
-  {
-    id: 'comm-2026-001',
-    codice: '2026-001',
-    titolo: 'Ristrutturazione appartamento Monti',
-    indirizzo: 'Via del Boschetto, 72, 00184 Roma RM',
-    municipio: 'Municipio I',
-    tipologia: 'Manutenzione Straordinaria CILA',
-    tessutoPRG: 'T1 — Tessuti di origine medievale',
-    cartaQualita: true,
-    vincoloSoprintendenza: false,
-  },
-  {
-    id: 'comm-2026-002',
-    codice: '2026-002',
-    titolo: 'Nuova commessa',
-    indirizzo: 'Via del Boschetto, 72, 00184 Roma RM',
-    municipio: 'Municipio I',
-    tipologia: 'Manutenzione Straordinaria CILA',
-    tessutoPRG: 'T1 — Tessuti di origine medievale',
-    cartaQualita: false,
-    vincoloSoprintendenza: false,
-  },
-];
+const commessaIniziale: Commessa = {
+  id: 'commessa-demo-01',
+  codiceCommessa: 'RM-2026-001',
+  titolo: 'Ristrutturazione Appartamento Centro Storico',
+  committente: 'Privato',
+  indirizzo: 'Via Giulia 45, Roma',
+  municipio: 'Municipio I',
+  foglio: '482',
+  particella: '112',
+  subalterno: '14',
+  categoriaCatastale: 'A/2',
+  zonaNTC: 'ZONA_3',
+  vincoloSoprintendenza: true,
+  stato: 'In Corso',
+  verificheRAI: [],
+  vociComputo: [],
+};
 
-function estraiVaniDaTesto(rawText: string, fileName: string): Vano[] {
-  const baseTag = fileName.replace(/\.[^.]+$/, '');
-
-  // 1. Formato JSON (array di vani o oggetto con { vani: [...] })
-  try {
-    const parsed = JSON.parse(rawText) as unknown;
-    const rawList = Array.isArray(parsed)
-      ? parsed
-      : Array.isArray((parsed as { vani?: unknown[] })?.vani)
-        ? (parsed as { vani: unknown[] }).vani
-        : [];
-
-    if (rawList.length > 0) {
-      return rawList
-        .map((item, idx) => {
-          if (!item || typeof item !== 'object') return null;
-          const r = item as Record<string, unknown>;
-          const sup = Number(r.superficie ?? r.mq ?? r.area ?? r.superficie_mq) || 0;
-          const fin =
-            Number(
-              r.superfFinestrata ??
-                r.finestrata ??
-                r.finestre ??
-                r.superficie_finestrata_mq
-            ) || 0;
-          const h = Number(r.altezzaMedia ?? r.altezza ?? r.h ?? r.altezza_m) || 2.7;
-          const stato = String(r.stato ?? r.gialliRossi ?? '').trim();
-          const nomeBase = String(r.nome ?? r.vano ?? r.locale ?? `Vano ${idx + 1}`);
-          const nome = stato ? `${nomeBase} (${stato})` : nomeBase;
-
-          if (sup <= 0 && !r.nome && !r.vano && !r.locale) return null;
-
-          return {
-            id: `doc-${Date.now()}-${idx}`,
-            nome,
-            destinazione: String(r.destinazione ?? r.uso ?? 'Soggiorno / Pranzo'),
-            superficie: sup,
-            superfFinestrata: fin,
-            altezzaMedia: h,
-            vmc: Boolean(r.vmc),
-          } satisfies Vano;
-        })
-        .filter((v): v is Vano => v !== null);
-    }
-  } catch {
-    // Non è JSON, prosegue con parsing tabellare / testuale
-  }
-
-  // 2. Formato CSV / TSV / righe separate da ; , | o tab
-  const lines = rawText
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter(Boolean);
-
-  const vaniCsv: Vano[] = [];
-  lines.forEach((line, idx) => {
-    const lowerLine = line.toLowerCase();
-    if (idx === 0 && (lowerLine.includes('superficie') || lowerLine.includes('mq'))) {
-      return;
-    }
-    const cols = line.split(/[;,|\t]/).map((c) => c.trim());
-    if (cols.length >= 2) {
-      const sup = parseFloat((cols[1] ?? '').replace(',', '.'));
-      if (Number.isFinite(sup) && sup > 0) {
-        const h = parseFloat((cols[2] ?? '2.7').replace(',', '.'));
-        const fin = parseFloat((cols[3] ?? '0').replace(',', '.'));
-        const dest = cols[4] || 'Soggiorno / Pranzo';
-        const notaGr = cols[5] ? ` [${cols[5]}]` : '';
-        vaniCsv.push({
-          id: `csv-${Date.now()}-${idx}`,
-          nome: `${cols[0] || `Vano ${idx + 1}`}${notaGr}`,
-          destinazione: dest,
-          superficie: sup,
-          superfFinestrata: Number.isFinite(fin) ? Math.max(0, fin) : 0,
-          altezzaMedia: Number.isFinite(h) && h > 0 ? h : 2.7,
-          vmc: lowerLine.includes('vmc'),
-        });
-      }
-    }
-  });
-
-  if (vaniCsv.length > 0) return vaniCsv;
-
-  // 3. Fallback su DXF o testi con indicazioni di mq / gialli-rossi
-  const mqMatches = Array.from(rawText.matchAll(/(\d+(?:[.,]\d+)?)\s*(?:mq|m2|m²)/gi));
-  if (mqMatches.length > 0) {
-    return mqMatches.slice(0, 20).map((m, idx) => {
-      const sup = parseFloat((m[1] ?? '0').replace(',', '.')) || 0;
-      const haGiallo = /\b(giallo|gialli|demoliz)\b/i.test(rawText);
-      const haRosso = /\b(rosso|rossi|costruz|nuovo)\b/i.test(rawText);
-      const tagGr =
-        haGiallo && haRosso
-          ? 'Gialli/Rossi'
-          : haGiallo
-            ? 'Gialli'
-            : haRosso
-              ? 'Rossi'
-              : baseTag;
-      return {
-        id: `dxf-${Date.now()}-${idx}`,
-        nome: `Ambiente ${idx + 1} (${tagGr})`,
-        destinazione: 'Soggiorno / Pranzo',
-        superficie: sup,
-        superfFinestrata: 0,
-        altezzaMedia: 2.7,
-        vmc: false,
-      };
-    });
-  }
-
-  return [];
+function normalizzaSteps(raw: unknown): StepList {
+  const arr = Array.isArray(raw) ? raw : [];
+  return Array.from({ length: 6 }, (_, idx) => Boolean(arr[idx] ?? false));
 }
 
-export const useStore = create<AppState>()(
+function normalizzaCommessa(raw: Partial<Commessa> & Record<string, unknown>, idx = 0): Commessa {
+  const id = String(raw.id || `commessa-${Date.now()}-${idx}`);
+  const codiceCommessa = String(
+    raw.codiceCommessa ||
+      (raw.codice as string) ||
+      `RM-2026-${String(idx + 1).padStart(3, '0')}`
+  );
+  const vociRaw = Array.isArray(raw.vociComputo) ? raw.vociComputo : [];
+  return {
+    ...commessaIniziale,
+    ...raw,
+    id,
+    codiceCommessa,
+    titolo: String(raw.titolo || 'Nuova Commessa'),
+    indirizzo: String(raw.indirizzo || 'Via del Boschetto, 72, 00184 Roma RM'),
+    verificheRAI: Array.isArray(raw.verificheRAI) ? raw.verificheRAI : [],
+    vociComputo: vociRaw.map(normalizzaVoceComputo),
+  };
+}
+
+export const useAppStore = create<AppState>()(
   persist(
-    (set) => ({
-      commesse: INITIAL_COMMESSE,
-      attivaId: INITIAL_COMMESSE[0].id,
-      vani: {},
-      voci: {},
-      steps: {},
+    (set, get) => ({
+      commesse: [commessaIniziale],
+      commessaAttiva: commessaIniziale,
+      attivaId: commessaIniziale.id,
+      moduloAttivo: 'dashboard',
+      steps: {
+        [commessaIniziale.id]: [...EMPTY_STEPS],
+      },
+      vani: {
+        [commessaIniziale.id]: [],
+      },
+      voci: {
+        [commessaIniziale.id]: [],
+      },
+      isSyncing: false,
 
-      selezionaCommessa: (id) => set({ attivaId: id }),
+      setModuloAttivo: (modulo) => set({ moduloAttivo: modulo }),
 
-      creaCommessa: ({ titolo, indirizzo }) =>
+      selezionaCommessa: (id) =>
         set((state) => {
-          const nextNum = state.commesse.length + 1;
-          const codice = `2026-${String(nextNum).padStart(3, '0')}`;
-          const id = `comm-${codice}-${Date.now()}`;
-          const nuova: Commessa = {
-            id,
-            codice,
-            titolo,
-            indirizzo: indirizzo ?? 'Via del Boschetto, 72, 00184 Roma RM',
-            municipio: 'Municipio I',
-            tipologia: 'Manutenzione Straordinaria CILA',
-            tessutoPRG: 'T1 — Tessuti di origine medievale',
-            cartaQualita: false,
-            vincoloSoprintendenza: false,
-          };
+          const trovata = state.commesse.find((c) => c.id === id) || null;
           return {
-            commesse: [...state.commesse, nuova],
-            attivaId: id,
+            commessaAttiva: trovata,
+            attivaId: trovata ? trovata.id : '',
+            steps: trovata
+              ? { ...state.steps, [trovata.id]: normalizzaSteps(state.steps?.[trovata.id]) }
+              : state.steps,
           };
         }),
 
-      aggiornaCommessa: (id, patch) =>
-        set((state) => ({
-          commesse: state.commesse.map((c) => {
-            if (c.id !== id) return c;
-            const nuovoCodice =
-              patch.codice !== undefined ? patch.codice.trim() || c.codice : c.codice;
-            return {
-              ...c,
-              ...patch,
-              codice: nuovoCodice,
-              titolo: patch.titolo !== undefined ? patch.titolo : c.titolo,
-              indirizzo: patch.indirizzo !== undefined ? patch.indirizzo : c.indirizzo,
-            };
-          }),
-        })),
+      creaCommessa: (nuova) =>
+        set((state) => {
+          const creata = normalizzaCommessa(
+            nuova as Partial<Commessa> & Record<string, unknown>,
+            state.commesse.length
+          );
+          return {
+            commesse: [creata, ...state.commesse],
+            commessaAttiva: creata,
+            attivaId: creata.id,
+            steps: {
+              ...state.steps,
+              [creata.id]: [...EMPTY_STEPS],
+            },
+            vani: {
+              ...state.vani,
+              [creata.id]: [],
+            },
+            voci: {
+              ...state.voci,
+              [creata.id]: [],
+            },
+          };
+        }),
+
+      aggiornaCommessa: (idOrDati, datiSeSecondo) =>
+        set((state) => {
+          const targetId =
+            typeof idOrDati === 'string'
+              ? idOrDati
+              : state.commessaAttiva?.id || state.attivaId || state.commesse[0]?.id;
+          const patch = (
+            typeof idOrDati === 'string' ? datiSeSecondo ?? {} : idOrDati ?? {}
+          ) as Partial<Commessa> & Record<string, unknown>;
+
+          if (!targetId) return state;
+
+          const base =
+            state.commesse.find((c) => c.id === targetId) ||
+            (state.commessaAttiva?.id === targetId ? state.commessaAttiva : null);
+          if (!base) return state;
+
+          const vociNormalizzate = Array.isArray(patch.vociComputo)
+            ? patch.vociComputo.map(normalizzaVoceComputo)
+            : undefined;
+
+          const aggiornata: Commessa = {
+            ...base,
+            ...patch,
+            id: base.id,
+            ...(vociNormalizzate ? { vociComputo: vociNormalizzate } : {}),
+          };
+
+          const nuoveCommesse = state.commesse.map((c) =>
+            c.id === aggiornata.id ? aggiornata : c
+          );
+          const nuovaAttiva =
+            state.commessaAttiva?.id === aggiornata.id ? aggiornata : state.commessaAttiva;
+
+          return {
+            commesse: nuoveCommesse,
+            commessaAttiva: nuovaAttiva,
+            attivaId: nuovaAttiva?.id ?? state.attivaId,
+            steps: {
+              ...state.steps,
+              [aggiornata.id]: normalizzaSteps(state.steps?.[aggiornata.id]),
+            },
+            ...(vociNormalizzate
+              ? {
+                  voci: {
+                    ...state.voci,
+                    [aggiornata.id]: vociNormalizzate,
+                  },
+                }
+              : {}),
+          };
+        }),
+
+      eliminaCommessa: (id) =>
+        set((state) => {
+          const rimaste = state.commesse.filter((c) => c.id !== id);
+          const nuovaAttiva =
+            state.commessaAttiva?.id === id ? rimaste[0] || null : state.commessaAttiva;
+          const nextSteps = { ...state.steps };
+          const nextVani = { ...state.vani };
+          const nextVoci = { ...state.voci };
+          delete nextSteps[id];
+          delete nextVani[id];
+          delete nextVoci[id];
+          return {
+            commesse: rimaste,
+            commessaAttiva: nuovaAttiva,
+            attivaId: nuovaAttiva?.id ?? '',
+            steps: nextSteps,
+            vani: nextVani,
+            voci: nextVoci,
+          };
+        }),
 
       toggleStep: (commessaId, stepIndex) =>
         set((state) => {
-          const current = state.steps[commessaId] ?? [false, false, false, false, false, false];
-          const updated = [...current];
-          updated[stepIndex] = !updated[stepIndex];
+          const id = commessaId || state.commessaAttiva?.id || state.attivaId;
+          if (!id || stepIndex < 0 || stepIndex > 5) return state;
+          const attuale = normalizzaSteps(state.steps?.[id]);
+          attuale[stepIndex] = !attuale[stepIndex];
           return {
             steps: {
               ...state.steps,
-              [commessaId]: updated,
+              [id]: attuale,
             },
           };
         }),
 
-      aggiungiVano: (commessaId) =>
+      setStepStato: (commessaId, stepIndex, completato) =>
         set((state) => {
-          const list = state.vani[commessaId] ?? [];
-          const nuovo: Vano = {
-            id: `vano-${Date.now()}-${list.length + 1}`,
-            nome: `Vano ${list.length + 1}`,
-            destinazione: 'Soggiorno / Pranzo',
-            superficie: 0,
-            superfFinestrata: 0,
-            altezzaMedia: 2.7,
-            vmc: false,
+          const id = commessaId || state.commessaAttiva?.id || state.attivaId;
+          if (!id || stepIndex < 0 || stepIndex > 5) return state;
+          const attuale = normalizzaSteps(state.steps?.[id]);
+          attuale[stepIndex] = Boolean(completato);
+          return {
+            steps: {
+              ...state.steps,
+              [id]: attuale,
+            },
+          };
+        }),
+
+      aggiungiVerificaRAI: (verifica) =>
+        set((state) => {
+          const attiva =
+            state.commessaAttiva || state.commesse.find((c) => c.id === state.attivaId);
+          if (!attiva) return state;
+          const aggiornata: Commessa = {
+            ...attiva,
+            verificheRAI: [...(attiva.verificheRAI || []), verifica],
           };
           return {
-            vani: {
-              ...state.vani,
-              [commessaId]: [...list, nuovo],
-            },
+            commessaAttiva: aggiornata,
+            commesse: state.commesse.map((c) => (c.id === aggiornata.id ? aggiornata : c)),
           };
         }),
 
-      aggiornaVano: (commessaId, vanoId, patch) =>
+      rimuoviVerificaRAI: (id) =>
         set((state) => {
-          const list = state.vani[commessaId] ?? [];
+          const attiva =
+            state.commessaAttiva || state.commesse.find((c) => c.id === state.attivaId);
+          if (!attiva) return state;
+          const aggiornata: Commessa = {
+            ...attiva,
+            verificheRAI: (attiva.verificheRAI || []).filter((v) => v.id !== id),
+          };
           return {
-            vani: {
-              ...state.vani,
-              [commessaId]: list.map((v) => (v.id === vanoId ? { ...v, ...patch } : v)),
-            },
+            commessaAttiva: aggiornata,
+            commesse: state.commesse.map((c) => (c.id === aggiornata.id ? aggiornata : c)),
           };
         }),
 
-      eliminaVano: (commessaId, vanoId) =>
+      aggiungiVoceComputo: (voce) =>
         set((state) => {
-          const list = state.vani[commessaId] ?? [];
+          const attiva =
+            state.commessaAttiva || state.commesse.find((c) => c.id === state.attivaId);
+          if (!attiva) return state;
+          const vocePulita: VoceComputo = normalizzaVoceComputo(voce);
+          const aggiornate = [...(attiva.vociComputo || []), vocePulita];
+          const aggiornata: Commessa = {
+            ...attiva,
+            vociComputo: aggiornate,
+          };
           return {
-            vani: {
-              ...state.vani,
-              [commessaId]: list.filter((v) => v.id !== vanoId),
+            commessaAttiva: aggiornata,
+            commesse: state.commesse.map((c) => (c.id === aggiornata.id ? aggiornata : c)),
+            voci: {
+              ...state.voci,
+              [aggiornata.id]: aggiornate,
             },
           };
         }),
 
-      setVani: (commessaId, vani) =>
-        set((state) => ({
-          vani: {
-            ...state.vani,
-            [commessaId]: vani,
-          },
-        })),
+      aggiornaVoceComputo: (id, dati) =>
+        set((state) => {
+          const attiva =
+            state.commessaAttiva || state.commesse.find((c) => c.id === state.attivaId);
+          if (!attiva) return state;
+          const aggiornate = (attiva.vociComputo || []).map((v) =>
+            v.id === id ? normalizzaVoceComputo({ ...v, ...dati, id }) : v
+          );
+          const aggiornata: Commessa = {
+            ...attiva,
+            vociComputo: aggiornate,
+          };
+          return {
+            commessaAttiva: aggiornata,
+            commesse: state.commesse.map((c) => (c.id === aggiornata.id ? aggiornata : c)),
+            voci: {
+              ...state.voci,
+              [aggiornata.id]: aggiornate,
+            },
+          };
+        }),
 
-      importaDaDocumento: async (file, { commessaId, modalita }) => {
-        const lower = file.name.toLowerCase();
-        const isTextLike =
-          lower.endsWith('.json') ||
-          lower.endsWith('.csv') ||
-          lower.endsWith('.tsv') ||
-          lower.endsWith('.txt') ||
-          lower.endsWith('.dxf');
+      rimuoviVoceComputo: (id) =>
+        set((state) => {
+          const attiva =
+            state.commessaAttiva || state.commesse.find((c) => c.id === state.attivaId);
+          if (!attiva) return state;
+          const aggiornate = (attiva.vociComputo || []).filter((v) => v.id !== id);
+          const aggiornata: Commessa = {
+            ...attiva,
+            vociComputo: aggiornate,
+          };
+          return {
+            commessaAttiva: aggiornata,
+            commesse: state.commesse.map((c) => (c.id === aggiornata.id ? aggiornata : c)),
+            voci: {
+              ...state.voci,
+              [aggiornata.id]: aggiornate,
+            },
+          };
+        }),
 
-        let estratti: Vano[] = [];
-        if (isTextLike) {
-          const rawText = await file.text();
-          estratti = estraiVaniDaTesto(rawText, file.name);
-        }
-
-        if (estratti.length > 0) {
-          set((state) => {
-            const attuali = state.vani[commessaId] ?? [];
-            const prossimi = modalita === 'sostituisci' ? estratti : [...attuali, ...estratti];
-            return {
-              vani: {
-                ...state.vani,
-                [commessaId]: prossimi,
+      caricaCommesseCloud: async () => {
+        set({ isSyncing: true });
+        try {
+          const res = await caricaDaSupabase();
+          const listaRaw = Array.isArray(res)
+            ? res
+            : Array.isArray((res as { commesse?: unknown[] } | null)?.commesse)
+              ? (res as { commesse: unknown[] }).commesse
+              : [];
+          if (listaRaw.length > 0) {
+            const lista = listaRaw.map((item, idx) =>
+              normalizzaCommessa(
+                (item ?? {}) as Partial<Commessa> & Record<string, unknown>,
+                idx
+              )
+            );
+            const correnteId = get().commessaAttiva?.id || get().attivaId;
+            const attiva = lista.find((c) => c.id === correnteId) || lista[0];
+            set((state) => ({
+              commesse: lista,
+              commessaAttiva: attiva,
+              attivaId: attiva.id,
+              steps: {
+                ...state.steps,
+                [attiva.id]: normalizzaSteps(state.steps?.[attiva.id]),
               },
-            };
-          });
-          return {
-            riepilogo: `Caricati ${estratti.length} vani in Audit & RAI e Abachi`,
-            vaniEstratti: estratti.length,
-          };
+            }));
+          }
+        } finally {
+          set({ isSyncing: false });
         }
-
-        return {
-          riepilogo: 'File archiviato nel fascicolo (nessun dato tabellare/testuale rilevato)',
-          vaniEstratti: 0,
-        };
       },
 
-      aggiungiVoce: (commessaId) =>
-        set((state) => {
-          const list = state.voci[commessaId] ?? [];
-          const nuova: VoceComputo = {
-            id: `voce-${Date.now()}-${list.length + 1}`,
-            codice: '',
-            descrizione: '',
-            categoria: 'Opere edili',
-            unitaMisura: 'mq',
-            um: 'mq',
-            quantita: 1,
-            prezzoUnitario: 0,
-            importo: 0,
-            oneriSicurezza: false,
-          };
-          return {
-            voci: {
-              ...state.voci,
-              [commessaId]: [...list, nuova],
-            },
-          };
-        }),
-
-      aggiornaVoce: (commessaId, voceId, patch) =>
-        set((state) => {
-          const list = state.voci[commessaId] ?? [];
-          return {
-            voci: {
-              ...state.voci,
-              [commessaId]: list.map((v) => {
-                if (v.id !== voceId) return v;
-                const merged = { ...v, ...patch };
-                const q = Number(merged.quantita) || 0;
-                const p = Number(merged.prezzoUnitario ?? merged.prezzo) || 0;
-                return {
-                  ...merged,
-                  um: merged.um || merged.unitaMisura || 'mq',
-                  unitaMisura: merged.unitaMisura || merged.um || 'mq',
-                  importo: Number((q * p).toFixed(2)),
-                };
-              }),
-            },
-          };
-        }),
-
-      eliminaVoce: (commessaId, voceId) =>
-        set((state) => {
-          const list = state.voci[commessaId] ?? [];
-          return {
-            voci: {
-              ...state.voci,
-              [commessaId]: list.filter((v) => v.id !== voceId),
-            },
-          };
-        }),
-
-      setVoci: (commessaId, voci) =>
-        set((state) => ({
-          voci: {
-            ...state.voci,
-            [commessaId]: voci,
-          },
-        })),
+      salvaCommessaCloud: async () => {
+        const state = get();
+        const attiva =
+          state.commessaAttiva || state.commesse.find((c) => c.id === state.attivaId);
+        if (!attiva) return false;
+        set({ isSyncing: true });
+        try {
+          const ok = await sincronizzaCommessaSuSupabase(
+            attiva,
+            state.vani?.[attiva.id] ?? [],
+            state.voci?.[attiva.id] ?? []
+          );
+          return Boolean(ok);
+        } finally {
+          set({ isSyncing: false });
+        }
+      },
     }),
-    { name: 'my-archinext-store' }
+    {
+      name: 'my-archinext-store-v6',
+      partialize: (state) => ({
+        commesse: state.commesse,
+        commessaAttiva: state.commessaAttiva,
+        attivaId: state.attivaId,
+        moduloAttivo: state.moduloAttivo,
+        steps: state.steps,
+        vani: state.vani,
+        voci: state.voci,
+      }),
+    }
   )
 );
 
+export const useStore = useAppStore;
+
 export function useAttiva() {
-  const commesse = useStore((s) => s.commesse);
-  const attivaId = useStore((s) => s.attivaId);
-  const commessa = commesse.find((c) => c.id === attivaId) ?? commesse[0] ?? null;
-  return { commessa };
+  const commessaAttiva = useAppStore(
+    (s) => s.commessaAttiva || s.commesse.find((c) => c.id === s.attivaId) || null
+  );
+  const aggiornaCommessa = useAppStore((s) => s.aggiornaCommessa);
+  return { commessaAttiva, commessa: commessaAttiva, aggiornaCommessa };
 }

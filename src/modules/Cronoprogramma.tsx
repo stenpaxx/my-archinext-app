@@ -9,7 +9,7 @@ import {
   PlayCircle,
   RotateCcw,
 } from 'lucide-react';
-import { useAttiva } from '@/lib/store';
+import { useAttiva, useStore } from '@/lib/store';
 
 type StatoFase = 'da-avviare' | 'in-corso' | 'completata';
 
@@ -25,6 +25,8 @@ interface CronoStorage {
   dataInizio: string;
   fasi: FaseCantiere[];
 }
+
+const DATA_INIZIO_DEFAULT = '2026-12-01';
 
 const FASI_INIZIALI: FaseCantiere[] = [
   {
@@ -83,12 +85,15 @@ function loadCronoForCommessa(commessaId: string): CronoStorage {
   } catch {
     // Fallback su dati iniziali
   }
-  return { dataInizio: '2026-12-01', fasi: FASI_INIZIALI };
+  return { dataInizio: DATA_INIZIO_DEFAULT, fasi: FASI_INIZIALI };
 }
 
 function addWeeks(isoDate: string, weeks: number): Date {
-  const base = new Date(`${isoDate}T00:00:00`);
-  const safe = Number.isNaN(base.getTime()) ? new Date() : base;
+  const safeIso = /^\d{4}-\d{2}-\d{2}$/.test(isoDate) ? isoDate : DATA_INIZIO_DEFAULT;
+  const base = new Date(`${safeIso}T00:00:00`);
+  const safe = Number.isNaN(base.getTime())
+    ? new Date(`${DATA_INIZIO_DEFAULT}T00:00:00`)
+    : base;
   const result = new Date(safe);
   result.setDate(result.getDate() + Math.round(weeks * 7));
   return result;
@@ -99,7 +104,9 @@ function formatShortDate(d: Date): string {
 }
 
 export function Cronoprogramma() {
-  const { commessa } = useAttiva();
+  const commesse = useStore((s: any) => (Array.isArray(s?.commesse) ? s.commesse : []));
+  const attivaHook = (useAttiva?.() ?? {}) as { commessa?: any; commessaAttiva?: any };
+  const commessa = attivaHook.commessa ?? attivaHook.commessaAttiva ?? commesse[0] ?? null;
   const commessaId = commessa?.id ?? 'default';
 
   const [dataInizio, setDataInizio] = useState<string>(
@@ -152,14 +159,18 @@ export function Cronoprogramma() {
     [calcolate]
   );
 
-  const dataFinePrevista = useMemo(
-    () => addWeeks(dataInizio, settimaneTotali),
-    [dataInizio, settimaneTotali]
-  );
+  const dataFinePrevista = useMemo(() => {
+    if (calcolate.length > 0) {
+      return calcolate[calcolate.length - 1].endDate;
+    }
+    return addWeeks(dataInizio, settimaneTotali);
+  }, [calcolate, dataInizio, settimaneTotali]);
 
   if (!commessa) {
     return <div className="p-10 text-zinc-600">Nessuna commessa attiva.</div>;
   }
+
+  const codiceCommessa = commessa.codice ?? commessa.codiceCommessa ?? '';
 
   const aggiungiFase = (e: React.FormEvent) => {
     e.preventDefault();
@@ -199,14 +210,18 @@ export function Cronoprogramma() {
 
   return (
     <div className="space-y-4">
-      <header className="flex flex-wrap items-start justify-between gap-3">
+      <header className="bg-white rounded-xl border border-zinc-300 p-4 sm:p-5 flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-zinc-950">
+          <div className="flex items-center gap-2 text-xs font-mono text-zinc-500">
+            <CalendarRange size={14} className="text-zinc-800" />
+            <span>STEP 5 · SEQUENZA TEMPORALE WBS &amp; GANTT</span>
+          </div>
+          <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-zinc-950 mt-1">
             5. Cronoprogramma Lavori &amp; Gantt
           </h1>
           <p className="text-xs sm:text-sm text-zinc-700 mt-0.5">
-            Sequenza temporale WBS, durate in settimane e fine lavori stimata. Commessa:{' '}
-            <strong className="text-zinc-950">{commessa.codice}</strong>
+            Sequenza temporale WBS, durate in settimane e fine lavori stimata · Commessa{' '}
+            <strong className="text-zinc-950">{codiceCommessa}</strong>
           </p>
         </div>
 
@@ -215,17 +230,20 @@ export function Cronoprogramma() {
             type="button"
             onClick={ripristinaStandard}
             className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-xs font-semibold text-zinc-900 hover:border-zinc-950 transition-colors"
-            title="Ripristina fasi standard"
+            title="Ripristina le fasi WBS standard del cantiere"
           >
             <RotateCcw size={13} />
             <span>Reset WBS</span>
           </button>
-          <label className="flex items-center gap-2 rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-xs">
+          <label
+            className="flex items-center gap-2 rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-xs"
+            title="Imposta la data di avvio prevista dei lavori"
+          >
             <span className="font-semibold text-zinc-700">Avvio:</span>
             <input
               type="date"
               value={dataInizio}
-              onChange={(e) => setDataInizio(e.target.value)}
+              onChange={(e) => setDataInizio(e.target.value || DATA_INIZIO_DEFAULT)}
               className="font-mono text-zinc-950 focus:outline-none"
             />
           </label>
@@ -289,7 +307,7 @@ export function Cronoprogramma() {
                     type="button"
                     onClick={() => aggiornaFase(f.id, { stato: cicloStato(f.stato) })}
                     className="mt-0.5 shrink-0"
-                    title="Cambia stato fase"
+                    title="Cambia stato della fase (da avviare, in corso, completata)"
                   >
                     {f.stato === 'completata' ? (
                       <CheckCircle2 size={16} className="text-emerald-600" />
@@ -355,7 +373,7 @@ export function Cronoprogramma() {
                   <button
                     type="button"
                     onClick={() => rimuoviFase(f.id)}
-                    title="Rimuovi fase"
+                    title="Rimuovi questa fase dal cronoprogramma"
                     className="p-1.5 rounded text-zinc-400 hover:text-red-600 hover:bg-red-50 transition-colors"
                   >
                     <Trash2 size={14} />
@@ -391,6 +409,7 @@ export function Cronoprogramma() {
           </label>
           <button
             type="submit"
+            title="Aggiungi la nuova fase al cronoprogramma"
             className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-zinc-950 px-3.5 py-1.5 font-semibold text-white hover:bg-zinc-800 transition-colors"
           >
             <Plus size={14} />

@@ -8,6 +8,20 @@ interface Props {
   onSuccess?: () => void;
 }
 
+function formatAuthError(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err ?? 'Errore di autenticazione');
+  const lower = raw.toLowerCase();
+  if (
+    lower.includes('failed to fetch') ||
+    lower.includes('cors') ||
+    lower.includes('networkerror') ||
+    lower.includes('non disponibile in questo ambiente')
+  ) {
+    return 'Cloud Supabase non raggiungibile in questo ambiente (CORS/rete). Clicca "Continua in locale" per salvare i dati sul browser.';
+  }
+  return raw;
+}
+
 export function AuthModal({ open, onClose, onSuccess }: Props) {
   const [mode, setMode] = useState<'login' | 'signup'>('login');
   const [email, setEmail] = useState('');
@@ -26,7 +40,11 @@ export function AuthModal({ open, onClose, onSuccess }: Props) {
 
     try {
       const sb = getSupabase();
-      if (!sb) throw new Error('Client Supabase non disponibile.');
+      if (!sb) {
+        throw new Error(
+          'Client Supabase non disponibile: puoi continuare in locale e salvare con il tasto Save.'
+        );
+      }
 
       if (mode === 'login') {
         const { error } = await sb.auth.signInWithPassword({ email, password });
@@ -44,7 +62,7 @@ export function AuthModal({ open, onClose, onSuccess }: Props) {
         }
       }
     } catch (err: unknown) {
-      setErrorMsg(err instanceof Error ? err.message : 'Errore di autenticazione');
+      setErrorMsg(formatAuthError(err));
     } finally {
       setLoading(false);
     }
@@ -63,6 +81,7 @@ export function AuthModal({ open, onClose, onSuccess }: Props) {
           <button
             type="button"
             onClick={onClose}
+            title="Chiudi finestra e continua in locale"
             className="text-slate-400 hover:text-white p-1"
           >
             <X size={16} />
@@ -73,7 +92,12 @@ export function AuthModal({ open, onClose, onSuccess }: Props) {
           <div className="inline-flex w-full rounded-lg bg-slate-100 p-1">
             <button
               type="button"
-              onClick={() => { setMode('login'); setErrorMsg(''); setInfoMsg(''); }}
+              onClick={() => {
+                setMode('login');
+                setErrorMsg('');
+                setInfoMsg('');
+              }}
+              title="Passa alla scheda di accesso con account esistente"
               className={`flex-1 py-1.5 rounded-md text-xs font-medium transition-colors ${
                 mode === 'login' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
               }`}
@@ -82,7 +106,12 @@ export function AuthModal({ open, onClose, onSuccess }: Props) {
             </button>
             <button
               type="button"
-              onClick={() => { setMode('signup'); setErrorMsg(''); setInfoMsg(''); }}
+              onClick={() => {
+                setMode('signup');
+                setErrorMsg('');
+                setInfoMsg('');
+              }}
+              title="Passa alla scheda per creare un nuovo account"
               className={`flex-1 py-1.5 rounded-md text-xs font-medium transition-colors ${
                 mode === 'signup' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
               }`}
@@ -123,15 +152,15 @@ export function AuthModal({ open, onClose, onSuccess }: Props) {
           </div>
 
           {errorMsg && (
-            <div className="flex items-center gap-2 text-xs px-3 py-2 rounded-lg bg-red-50 border border-red-200 text-red-700">
-              <AlertCircle size={14} className="shrink-0" />
+            <div className="flex items-start gap-2 text-xs px-3 py-2 rounded-lg bg-red-50 border border-red-200 text-red-700">
+              <AlertCircle size={14} className="shrink-0 mt-0.5" />
               <span>{errorMsg}</span>
             </div>
           )}
 
           {infoMsg && (
-            <div className="flex items-center gap-2 text-xs px-3 py-2 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800">
-              <CheckCircle2 size={14} className="shrink-0" />
+            <div className="flex items-start gap-2 text-xs px-3 py-2 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800">
+              <CheckCircle2 size={14} className="shrink-0 mt-0.5" />
               <span>{infoMsg}</span>
             </div>
           )}
@@ -140,6 +169,7 @@ export function AuthModal({ open, onClose, onSuccess }: Props) {
             <button
               type="button"
               onClick={onClose}
+              title="Chiudi e lavora salvando i dati in locale nel browser"
               className="px-3.5 py-2 rounded-lg text-xs font-medium text-slate-600 hover:bg-slate-100"
             >
               Continua in locale
@@ -147,6 +177,7 @@ export function AuthModal({ open, onClose, onSuccess }: Props) {
             <button
               type="submit"
               disabled={loading}
+              title="Invia le credenziali per accedere a Supabase Cloud"
               className="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold bg-sky-600 hover:bg-sky-700 disabled:opacity-50 text-white transition-colors"
             >
               {loading && <Loader2 size={14} className="animate-spin" />}

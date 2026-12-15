@@ -1,12 +1,52 @@
 import { useEffect, useMemo, useState } from 'react';
 import { FileCheck2, Copy, Check, Download, RotateCcw } from 'lucide-react';
 import { useStore, useAttiva, EMPTY_VANI, EMPTY_VOCI } from '@/lib/store';
-import type { DettagliProcedimento } from '@/modules/DueDiligence';
+
+export interface DettagliProcedimento {
+  ambitoCartaQualita?: string;
+  prescrizioniCartaQualita?: string;
+  tipoTutelaBeniCulturali?: string;
+  attoSoprintendenza?: string;
+  prescrizioniTutela?: string;
+  impresaEsecutrice?: string;
+  coordinatoreSicurezza?: string;
+  titoloLegittimante?: string;
+  aggiornamentoCatastale?: string;
+  unitaRisultanti?: string;
+  requisitiUnitaFrazionate?: string;
+  oneriFrazionamento?: string;
+  sulVolumeProgetto?: string;
+  contributoCostruzione?: string;
+  invarianzaIdraulica?: string;
+  opereStrutturali?: string;
+  variazioneSagomaProspetti?: string;
+}
 
 export function Bozze() {
-  const { commessa } = useAttiva();
-  const vani = useStore((s) => (commessa ? s.vani?.[commessa.id] ?? EMPTY_VANI : EMPTY_VANI));
-  const voci = useStore((s) => (commessa ? s.voci?.[commessa.id] ?? EMPTY_VOCI : EMPTY_VOCI));
+  const attivaHook = (useAttiva?.() ?? {}) as { commessa?: any; commessaAttiva?: any };
+  const commessa = attivaHook.commessa ?? attivaHook.commessaAttiva ?? null;
+
+  const vani = useStore((s: any) =>
+    commessa
+      ? Array.isArray(s?.vani?.[commessa.id])
+        ? s.vani[commessa.id]
+        : Array.isArray(commessa?.vani)
+          ? commessa.vani
+          : EMPTY_VANI
+      : EMPTY_VANI
+  );
+
+  const voci = useStore((s: any) =>
+    commessa
+      ? Array.isArray(s?.voci?.[commessa.id])
+        ? s.voci[commessa.id]
+        : Array.isArray(commessa?.vociComputo)
+          ? commessa.vociComputo
+          : Array.isArray(commessa?.voci)
+            ? commessa.voci
+            : EMPTY_VOCI
+      : EMPTY_VOCI
+  );
 
   const [tecnicoNome, setTecnicoNome] = useState(
     'Arch. Stefano — Ordine degli Architetti PPC di Roma e Provincia n. 20061'
@@ -17,26 +57,45 @@ export function Bozze() {
   const [copied, setCopied] = useState(false);
 
   const testoRelazione = useMemo(() => {
-    const mqTotali = vani.reduce((acc, v) => acc + (Number(v.superficie) || 0), 0);
+    const mqTotali = vani.reduce(
+      (acc: number, v: any) =>
+        acc + (Number(v.superficie ?? v.sup ?? v.mq ?? v.area ?? v.superficieMq) || 0),
+      0
+    );
     const mqFinestratiTotali = vani.reduce(
-      (acc, v) => acc + (Number(v.superfFinestrata) || 0),
+      (acc: number, v: any) =>
+        acc + (Number(v.superfFinestrata ?? v.superf_finestrata ?? v.finestrata) || 0),
       0
     );
 
-    const vaniGialli = vani.filter((v) => /\bgiall[oiie]?\b|demoliz|rimoz/i.test(v.nome || ''));
-    const vaniRossi = vani.filter((v) => /\bross[oiie]?\b|nuov[aoie]?|costruz|vmc/i.test(v.nome || ''));
+    const vaniGialli = vani.filter((v: any) =>
+      /\bgiall[oiie]?\b|demoliz|rimoz/i.test(v.nome || '')
+    );
+    const vaniRossi = vani.filter((v: any) =>
+      /\bross[oiie]?\b|nuov[aoie]?|costruz|vmc/i.test(v.nome || '')
+    );
 
     const sintesiGialliRossi =
       vaniGialli.length > 0 || vaniRossi.length > 0
         ? [
             vaniGialli.length > 0
               ? `  * Interventi / voci in GIALLO (demolizioni / rimozioni / stato di fatto): ${vaniGialli
-                  .map((v) => `${v.nome || 'Vano'} (${(Number(v.superficie) || 0).toFixed(2)} mq)`)
+                  .map(
+                    (v: any) =>
+                      `${v.nome || 'Vano'} (${(
+                        Number(v.superficie ?? v.sup ?? v.mq ?? v.area) || 0
+                      ).toFixed(2)} mq)`
+                  )
                   .join('; ')}.`
               : null,
             vaniRossi.length > 0
               ? `  * Interventi / voci in ROSSO (nuove opere / modifiche / impianti): ${vaniRossi
-                  .map((v) => `${v.nome || 'Vano'} (${(Number(v.superficie) || 0).toFixed(2)} mq)`)
+                  .map(
+                    (v: any) =>
+                      `${v.nome || 'Vano'} (${(
+                        Number(v.superficie ?? v.sup ?? v.mq ?? v.area) || 0
+                      ).toFixed(2)} mq)`
+                  )
                   .join('; ')}.`
               : null,
           ]
@@ -44,24 +103,39 @@ export function Bozze() {
             .join('\n')
         : '  * Indicazioni Gialli/Rossi da riscontrare sugli elaborati grafici di raffronto.';
 
-    const prezzoVoce = (v: (typeof voci)[number]) =>
-      Number(v.prezzoUnitario ?? v.prezzo) || 0;
+    const prezzoVoce = (v: any) =>
+      Number(v.prezzoUnitario ?? v.prezzo_unitario ?? v.prezzo ?? v.pu ?? v.tariffa) || 0;
+
+    const importoVoce = (v: any) => {
+      const diretto = Number(v.importo ?? v.totale ?? v.importoTotale ?? v.importo_totale);
+      if (Number.isFinite(diretto) && diretto > 0) return diretto;
+      const qta = Number(v.quantita ?? v.qta ?? v.quantità ?? 1) || 0;
+      return qta * prezzoVoce(v);
+    };
+
+    const isSicurezza = (v: any) =>
+      Boolean(v.oneriSicurezza || v.sicurezza || v.isSicurezza) ||
+      /sicurezza|psc/i.test(
+        `${v.categoria ?? ''} ${v.wbs ?? ''} ${v.capitolo ?? ''} ${v.codice ?? ''} ${v.descrizione ?? ''}`
+      );
 
     const lavoriNetti = voci
-      .filter((v) => !v.oneriSicurezza && !v.sicurezza)
-      .reduce((acc, v) => acc + (Number(v.quantita) || 0) * prezzoVoce(v), 0);
+      .filter((v: any) => !isSicurezza(v))
+      .reduce((acc: number, v: any) => acc + importoVoce(v), 0);
     const oneriSicurezza = voci
-      .filter((v) => Boolean(v.oneriSicurezza || v.sicurezza))
-      .reduce((acc, v) => acc + (Number(v.quantita) || 0) * prezzoVoce(v), 0);
+      .filter((v: any) => isSicurezza(v))
+      .reduce((acc: number, v: any) => acc + importoVoce(v), 0);
     const totaleLavori = lavoriNetti + oneriSicurezza;
 
     const elencoVani =
       vani.length > 0
         ? vani
-            .map((v) => {
-              const sup = Number(v.superficie) || 0;
-              const fin = Number(v.superfFinestrata) || 0;
-              const hMedia = Number(v.altezzaMedia) || 0;
+            .map((v: any) => {
+              const sup =
+                Number(v.superficie ?? v.sup ?? v.mq ?? v.area ?? v.superficieMq) || 0;
+              const fin =
+                Number(v.superfFinestrata ?? v.superf_finestrata ?? v.finestrata) || 0;
+              const hMedia = Number(v.altezzaMedia ?? v.altezza) || 0;
               const rai = sup > 0 ? fin / sup : 0;
               const esitoRai =
                 sup <= 0
@@ -80,18 +154,32 @@ export function Bozze() {
             .join('\n')
         : '  * Vani da censire e riscontrare in fase di rilievo esecutivo e restituzione grafica.';
 
-    const codiceCommessa = commessa?.codice ?? '2026-014';
+    const codiceCommessa = commessa?.codice ?? commessa?.codiceCommessa ?? '2026-014';
     const titoloCommessa = commessa?.titolo?.trim() || 'Intervento Edilizio in Roma Capitale';
-    const indirizzoCommessa = commessa?.indirizzo?.trim() || 'Via del Boschetto, 72, 00184 Roma RM';
+    const indirizzoCommessa =
+      commessa?.indirizzo?.trim() || 'Via del Boschetto, 72, 00184 Roma RM';
     const municipioCommessa = commessa?.municipio?.trim() || 'Municipio I';
-    const foglio = commessa?.foglio || '—';
+
+    const catastoTesto = String(commessa?.datiCatastali ?? commessa?.catasto ?? '').trim();
+    const foglio = commessa?.foglio || (catastoTesto ? catastoTesto : '—');
     const particella = commessa?.particella || '—';
     const subalterno = commessa?.subalterno || '—';
     const categoriaCatastale = commessa?.categoriaCatastale || 'A/2';
-    const tipologiaTitolo = commessa?.tipologia ?? 'Manutenzione Straordinaria CILA';
-    const tessutoPRG = commessa?.tessutoPRG ?? 'T1';
+
+    const tipologiaTitolo =
+      commessa?.tipologia ??
+      commessa?.titoloAbilitativo ??
+      commessa?.titoloEdilizio ??
+      'Manutenzione Straordinaria CILA';
+    const tessutoPRG =
+      commessa?.tessutoPRG ?? commessa?.tessutoPrg ?? commessa?.tessutoPRG ?? 'T1';
     const haCartaQualita = Boolean(commessa?.cartaQualita);
-    const haVincolo = Boolean(commessa?.vincoloSoprintendenza);
+    const vincoloRaw = String(
+      commessa?.vincoloPaesaggistico ?? commessa?.vincolo ?? ''
+    ).trim();
+    const haVincolo =
+      Boolean(commessa?.vincoloSoprintendenza) ||
+      (Boolean(vincoloRaw) && !/^nessun vincolo/i.test(vincoloRaw));
 
     const proc =
       ((commessa as unknown as { dettagliProcedimento?: DettagliProcedimento })
@@ -103,14 +191,20 @@ export function Bozze() {
 
     const vincoloSoprintendenza = haVincolo
       ? `SI (${
-          proc.tipoTutelaBeniCulturali?.trim() || 'immobile/contesto soggetto a tutela D.Lgs. 42/2004'
+          proc.tipoTutelaBeniCulturali?.trim() ||
+          vincoloRaw ||
+          'immobile/contesto soggetto a tutela D.Lgs. 42/2004'
         } — Atto/Istanza: ${
-          proc.attoSoprintendenza?.trim() || 'da acquisire/riscontrare presso Soprintendenza'
+          proc.attoSoprintendenza?.trim() ||
+          commessa?.estremiSoprintendenza?.trim() ||
+          'da acquisire/riscontrare presso Soprintendenza'
         })`
       : 'NO (ordinario, fermo restando l’accertamento puntuale dei vincoli sovraordinati)';
 
     const impresa =
       proc.impresaEsecutrice?.trim() ||
+      commessa?.impresaEsecutrice?.trim() ||
+      commessa?.impresa?.trim() ||
       'Da indicare / verificare prima dell’inizio lavori (D.Lgs. 81/2008 e DURC)';
 
     const coordinatore =
@@ -119,6 +213,7 @@ export function Bozze() {
 
     const titoloLegittimante =
       proc.titoloLegittimante?.trim() ||
+      commessa?.statoLegittimo?.trim() ||
       'Titoli edilizi legittimanti, provvedimenti d’uso e documentazione probatoria acquisita';
 
     const aggiornamentoCatastale =
@@ -196,10 +291,14 @@ export function Bozze() {
     const sezioneTutelaSoprintendenza = haVincolo
       ? `\nVINCOLO SOPRINTENDENZA — D.LGS. 42/2004
 - Tipologia di tutela: ${
-    proc.tipoTutelaBeniCulturali?.trim() || 'Tutela beni culturali / paesaggistici ex D.Lgs. 42/2004'
+    proc.tipoTutelaBeniCulturali?.trim() ||
+    vincoloRaw ||
+    'Tutela beni culturali / paesaggistici ex D.Lgs. 42/2004'
   }
 - Estremi atto / parere / istanza: ${
-    proc.attoSoprintendenza?.trim() || 'Da richiamare con estremi di protocollo/autorizzazione'
+    proc.attoSoprintendenza?.trim() ||
+    commessa?.estremiSoprintendenza?.trim() ||
+    'Da richiamare con estremi di protocollo/autorizzazione'
   }
 - Prescrizioni e condizioni operative: ${
     proc.prescrizioniTutela?.trim() ||
@@ -207,13 +306,18 @@ export function Bozze() {
   }\n`
       : '';
 
+    const datiCatastaliRiga =
+      particella === '—' && subalterno === '—'
+        ? `${foglio} — Categoria ${categoriaCatastale}`
+        : `Foglio ${foglio}, Particella ${particella}, Subalterno ${subalterno} — Categoria ${categoriaCatastale}`;
+
     return `RELAZIONE TECNICA ASSEVERATA (R.T.A.)
 PORTALE SUET — ROMA CAPITALE
 ================================================================================
 IDENTIFICATIVO PRATICA / COMMESSA: ${codiceCommessa}
 OGGETTO DELL'INTERVENTO: ${titoloCommessa}
 UBICAZIONE IMMOBILE: ${indirizzoCommessa} — ${municipioCommessa}, Roma Capitale
-DATI CATASTALI (C.F. / C.T.): Foglio ${foglio}, Particella ${particella}, Subalterno ${subalterno} — Categoria ${categoriaCatastale}
+DATI CATASTALI (C.F. / C.T.): ${datiCatastaliRiga}
 TITOLO ABILITATIVO / PROCEDIMENTO: ${tipologiaTitolo}
 INQUADRAMENTO URBANISTICO (P.R.G. ROMA): ${tessutoPRG}
 CARTA PER LA QUALITÀ: ${cartaQualitaLabel}
@@ -224,7 +328,7 @@ TECNICO PROGETTISTA E ASSEVERANTE: ${tecnicoNome.trim() || 'Tecnico abilitato is
 --------------------------------------------------------------------------------
 1. INQUADRAMENTO URBANISTICO, STATO LEGITTIMO E COERENZA CON IL P.R.G.
 --------------------------------------------------------------------------------
-L'unità immobiliare oggetto della presente relazione ricade nel territorio di Roma Capitale (${municipioCommessa}), in corrispondenza di ${indirizzoCommessa}, ed è identificata al Catasto Edilizio Urbano al Foglio ${foglio}, Particella ${particella}, Subalterno ${subalterno} (Categoria ${categoriaCatastale}).
+L'unità immobiliare oggetto della presente relazione ricade nel territorio di Roma Capitale (${municipioCommessa}), in corrispondenza di ${indirizzoCommessa}, ed è identificata al Catasto Edilizio Urbano come ${datiCatastaliRiga}.
 
 In base alle previsioni del Piano Regolatore Generale (P.R.G.) vigente di Roma Capitale e del Regolamento Edilizio di Roma Capitale (R.E.C.), l'area/immobile si colloca in ${tessutoPRG}. L'intervento proposto risulta coerente con la disciplina del tessuto di appartenenza e con le relative Norme Tecniche di Attuazione (N.T.A.), nel rispetto del procedimento "${tipologiaTitolo}".
 
@@ -305,6 +409,7 @@ ${tecnicoNome.trim() || 'Tecnico abilitato'}
     return <div className="p-10 text-zinc-600">Nessuna commessa attiva.</div>;
   }
 
+  const codiceCommessa = commessa.codice ?? commessa.codiceCommessa ?? '2026-014';
   const testoAttuale = testoEditabile || testoRelazione;
 
   const handleCopy = async () => {
@@ -320,7 +425,7 @@ ${tecnicoNome.trim() || 'Tecnico abilitato'}
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `Relazione_Asseverata_SUET_${commessa.codice}.txt`;
+    a.download = `Relazione_Asseverata_SUET_${codiceCommessa}.txt`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -332,15 +437,18 @@ ${tecnicoNome.trim() || 'Tecnico abilitato'}
 
   return (
     <div className="space-y-4">
-      <header className="flex flex-wrap items-start justify-between gap-3">
+      <header className="bg-white rounded-xl border border-zinc-300 p-4 sm:p-5 flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-zinc-950">
-            6. Relazione Asseverata SUET Roma
+          <div className="flex items-center gap-2 text-xs font-mono text-zinc-500">
+            <FileCheck2 size={14} className="text-zinc-800" />
+            <span>STEP 6 · RELAZIONE TECNICA ASSEVERATA PORTALE SUET</span>
+          </div>
+          <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-zinc-950 mt-1">
+            6. Relazione SUET
           </h1>
           <p className="text-xs sm:text-sm text-zinc-700 mt-0.5">
-            Bozza tecnica asseverata strutturata secondo la prassi SUET Roma Capitale e i campi
-            attivati dal titolo abilitativo e dai vincoli per la commessa{' '}
-            <strong className="text-zinc-950">{commessa.codice}</strong>.
+            Bozza tecnica asseverata secondo la prassi SUET Roma Capitale · Commessa{' '}
+            <strong className="text-zinc-950">{codiceCommessa}</strong>
           </p>
         </div>
 
@@ -349,6 +457,7 @@ ${tecnicoNome.trim() || 'Tecnico abilitato'}
             <button
               type="button"
               onClick={handleRigenera}
+              title="Rigenera il testo partendo dai dati aggiornati della commessa"
               className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-950 hover:bg-amber-100 transition-colors"
             >
               <RotateCcw size={13} />
@@ -358,6 +467,7 @@ ${tecnicoNome.trim() || 'Tecnico abilitato'}
           <button
             type="button"
             onClick={handleCopy}
+            title="Copia il testo della relazione asseverata negli appunti"
             className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-xs font-semibold text-zinc-900 hover:border-zinc-950 transition-colors"
           >
             {copied ? (
@@ -370,6 +480,7 @@ ${tecnicoNome.trim() || 'Tecnico abilitato'}
           <button
             type="button"
             onClick={handleDownload}
+            title="Scarica la relazione asseverata in formato file di testo .TXT"
             className="inline-flex items-center gap-1.5 rounded-lg bg-zinc-950 px-3 py-1.5 text-xs font-semibold text-white hover:bg-zinc-800 transition-colors"
           >
             <Download size={13} />
@@ -402,7 +513,7 @@ ${tecnicoNome.trim() || 'Tecnico abilitato'}
         <div className="px-4 py-2.5 bg-zinc-900 border-b border-zinc-800 flex items-center justify-between text-xs font-mono text-zinc-300">
           <span className="inline-flex items-center gap-2">
             <FileCheck2 size={13} className="text-zinc-400" />
-            Bozza_SUET_{commessa.codice}.txt
+            Bozza_SUET_{codiceCommessa}.txt
           </span>
           <span className="text-[11px] text-zinc-400">
             {modificatoManualmente ? 'Modificata manualmente · R.T.A.' : 'Roma Capitale · R.T.A.'}

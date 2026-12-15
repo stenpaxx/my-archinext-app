@@ -15,7 +15,7 @@ import {
   Sparkles,
   Menu,
 } from 'lucide-react';
-import { useStore, useAttiva } from '@/lib/store';
+import { useStore, useAttiva, EMPTY_STEPS } from '@/lib/store';
 
 export type SectionId =
   | 'due-diligence'
@@ -41,16 +41,59 @@ interface NavItemConfig {
   id: SectionId;
   stepNumber: number;
   label: string;
+  description: string;
   icon: typeof Building2;
 }
 
 const WORKFLOW_ITEMS: NavItemConfig[] = [
-  { id: 'due-diligence', stepNumber: 1, label: 'Due Diligence & PRG', icon: Building2 },
-  { id: 'audit-rai', stepNumber: 2, label: 'Audit & RAI', icon: SunMedium },
-  { id: 'abachi', stepNumber: 3, label: 'Abachi Vani & Infissi', icon: LayoutGrid },
-  { id: 'computo', stepNumber: 4, label: 'Computo Metrico', icon: Calculator },
-  { id: 'cronoprogramma', stepNumber: 5, label: 'Cronoprogramma', icon: CalendarRange },
-  { id: 'bozze', stepNumber: 6, label: 'Relazione SUET', icon: FileCheck2 },
+  {
+    id: 'due-diligence',
+    stepNumber: 1,
+    label: 'Due Diligence & PRG',
+    description:
+      'Step 1 — Verifica dati catastali, titolo edilizio, vincoli e tessuto PRG Roma',
+    icon: Building2,
+  },
+  {
+    id: 'audit-rai',
+    stepNumber: 2,
+    label: 'Audit & RAI',
+    description:
+      'Step 2 — Controlla superfici, altezze minime e Rapporti Aeroilluminanti (≥ 1/8)',
+    icon: SunMedium,
+  },
+  {
+    id: 'abachi',
+    stepNumber: 3,
+    label: 'Abachi Vani & Infissi',
+    description:
+      'Step 3 — Gestisci la schedatura tecnica dei locali, infissi e superfici di progetto',
+    icon: LayoutGrid,
+  },
+  {
+    id: 'computo',
+    stepNumber: 4,
+    label: 'Computo Metrico',
+    description:
+      'Step 4 — Redigi il computo estimativo con il Prezzario Regionale del Lazio ed esporta in Excel',
+    icon: Calculator,
+  },
+  {
+    id: 'cronoprogramma',
+    stepNumber: 5,
+    label: 'Cronoprogramma',
+    description:
+      'Step 5 — Pianifica le fasi lavorative, la durata del cantiere e le scadenze operative',
+    icon: CalendarRange,
+  },
+  {
+    id: 'bozze',
+    stepNumber: 6,
+    label: 'Relazione SUET',
+    description:
+      'Step 6 — Genera la bozza di relazione tecnica asseverata pronta per il portale SUET Roma',
+    icon: FileCheck2,
+  },
 ];
 
 const STEP_INDICES_BY_ITEM: Record<SectionId, number | null> = {
@@ -65,8 +108,6 @@ const STEP_INDICES_BY_ITEM: Record<SectionId, number | null> = {
   autolisp: null,
 };
 
-const EMPTY_STEPS: boolean[] = [false, false, false, false, false, false];
-
 export function Sidebar({
   activeSection,
   onSelectSection,
@@ -75,12 +116,20 @@ export function Sidebar({
   desktopCollapsed = false,
   onToggleDesktopCollapse,
 }: SidebarProps) {
-  const commesse = useStore((s) => s.commesse ?? []);
-  const attivaId = useStore((s) => s.attivaId);
-  const selezionaCommessa = useStore((s) => s.selezionaCommessa);
-  const creaCommessa = useStore((s) => s.creaCommessa);
-  const rawSteps = useStore((s) => (s.attivaId ? s.steps?.[s.attivaId] : undefined));
-  const { commessa } = useAttiva();
+  const commesse = useStore((s: any) => (Array.isArray(s?.commesse) ? s.commesse : []));
+  const attivaId = useStore((s: any) => s?.attivaId ?? s?.commessaAttivaId ?? '');
+  const selezionaCommessa = useStore((s: any) => s?.selezionaCommessa);
+  const creaCommessa = useStore((s: any) => s?.creaCommessa);
+
+  const attivaHook = (useAttiva?.() ?? {}) as { commessa?: any; commessaAttiva?: any };
+  const commessa = attivaHook.commessa ?? attivaHook.commessaAttiva ?? commesse[0] ?? null;
+  const effectiveCommessaId = commessa?.id ?? attivaId ?? '';
+
+  const rawSteps = useStore((s: any) => {
+    const id = commessa?.id ?? s?.attivaId ?? s?.commessaAttivaId;
+    if (!id) return undefined;
+    return s?.steps?.[id] ?? s?.stepCompletati?.[id] ?? s?.statoStep?.[id];
+  });
 
   const [nuovaAperta, setNuovaAperta] = useState(false);
   const [nuovoTitolo, setNuovoTitolo] = useState('');
@@ -151,6 +200,7 @@ export function Sidebar({
           <button
             type="button"
             onClick={handleSidebarMenuClick}
+            title="Comprimi o chiudi il menu laterale per avere più spazio di lavoro"
             aria-label="Comprimi o chiudi menu"
             className="inline-flex items-center gap-1.5 rounded-lg bg-white px-2.5 py-1.5 text-[11px] font-mono font-bold text-zinc-950 hover:bg-zinc-200 transition-colors shrink-0 shadow-xs"
           >
@@ -173,7 +223,7 @@ export function Sidebar({
                 type="button"
                 onClick={() => setNuovaAperta((v) => !v)}
                 className="inline-flex items-center gap-1 text-[10px] font-mono text-zinc-300 hover:text-white px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-800 transition-colors"
-                title="Nuova commessa"
+                title="Crea una nuova commessa di ristrutturazione o frazionamento"
               >
                 <Plus size={11} />
                 <span>Nuova</span>
@@ -183,7 +233,7 @@ export function Sidebar({
 
           <select
             id="sidebar-commessa-select"
-            value={commessa?.id ?? attivaId ?? ''}
+            value={effectiveCommessaId}
             onChange={(e) => {
               if (typeof selezionaCommessa === 'function') {
                 selezionaCommessa(e.target.value);
@@ -191,18 +241,24 @@ export function Sidebar({
             }}
             className="w-full rounded-lg bg-zinc-900 border border-zinc-700 px-2.5 py-2 text-xs font-mono text-white focus:outline-none focus:border-white"
           >
-            {commesse.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.codice} — {c.titolo}
-              </option>
-            ))}
+            {commesse.length === 0 ? (
+              <option value="">Nessuna commessa disponibile</option>
+            ) : (
+              commesse.map((c: any) => (
+                <option key={c.id} value={c.id}>
+                  {c.codice ?? c.codiceCommessa ?? ''} — {c.titolo ?? ''}
+                </option>
+              ))
+            )}
           </select>
 
           {commessa && (
             <div className="rounded-lg bg-zinc-900/90 border border-zinc-800/90 px-2.5 py-2 space-y-1 text-[11px]">
               <div className="flex items-center justify-between gap-2 font-mono">
                 <span className="text-zinc-400">CODICE</span>
-                <strong className="text-white tabular-nums">{commessa.codice}</strong>
+                <strong className="text-white tabular-nums">
+                  {commessa.codice ?? commessa.codiceCommessa ?? ''}
+                </strong>
               </div>
               <div className="flex items-start gap-1.5 text-zinc-300">
                 <MapPin size={12} className="text-zinc-400 shrink-0 mt-0.5" />
@@ -216,6 +272,12 @@ export function Sidebar({
           {nuovaAperta && (
             <form
               onSubmit={handleCreaCommessa}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  e.stopPropagation();
+                  setNuovaAperta(false);
+                }
+              }}
               className="rounded-lg bg-zinc-900 border border-zinc-700 p-2.5 space-y-2 text-xs"
             >
               <input
@@ -236,12 +298,14 @@ export function Sidebar({
                 <button
                   type="button"
                   onClick={() => setNuovaAperta(false)}
+                  title="Annulla la creazione della nuova commessa"
                   className="px-2 py-1 rounded text-[11px] text-zinc-400 hover:text-white"
                 >
                   Annulla
                 </button>
                 <button
                   type="submit"
+                  title="Salva e attiva subito la nuova commessa"
                   className="px-2.5 py-1 rounded bg-white text-zinc-950 font-semibold text-[11px] hover:bg-zinc-200"
                 >
                   Crea
@@ -267,6 +331,7 @@ export function Sidebar({
                 key={item.id}
                 type="button"
                 onClick={() => handleSelect(item.id)}
+                title={item.description}
                 className={`w-full flex items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left transition-colors border ${
                   isActive
                     ? 'bg-white text-zinc-950 border-white font-semibold shadow-xs'
@@ -301,7 +366,6 @@ export function Sidebar({
                           ? 'bg-zinc-950'
                           : 'bg-zinc-700'
                     }`}
-                    title={isDone ? 'Step completato' : 'Step da completare'}
                   />
                 )}
               </button>
@@ -316,6 +380,7 @@ export function Sidebar({
             <button
               type="button"
               onClick={() => handleSelect('impianti')}
+              title="Dimensiona impianti elettrici CEI 64-8, VMC e dichiarazioni DM 37/08"
               className={`w-full flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors border ${
                 activeSection === 'impianti'
                   ? 'bg-white text-zinc-950 border-white font-semibold shadow-xs'
@@ -334,6 +399,7 @@ export function Sidebar({
             <button
               type="button"
               onClick={() => handleSelect('documenti')}
+              title="Archivia visure, planimetrie, CSV e importa automaticamente vani o computo"
               className={`w-full flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors border ${
                 activeSection === 'documenti'
                   ? 'bg-white text-zinc-950 border-white font-semibold shadow-xs'
@@ -352,6 +418,7 @@ export function Sidebar({
             <button
               type="button"
               onClick={() => handleSelect('autolisp')}
+              title="Genera script AutoLISP per tavole comparative Gialli e Rossi su AutoCAD"
               className={`w-full flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors border ${
                 activeSection === 'autolisp'
                   ? 'bg-white text-zinc-950 border-white font-semibold shadow-xs'
@@ -407,6 +474,7 @@ export function Sidebar({
           <button
             type="button"
             aria-label="Chiudi sidebar"
+            title="Chiudi il menu laterale"
             onClick={() => onCloseMobile?.()}
             className="fixed inset-0 z-40 bg-black/60 backdrop-blur-[1px] cursor-default"
           />

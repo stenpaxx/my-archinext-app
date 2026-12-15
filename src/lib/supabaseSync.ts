@@ -1,226 +1,275 @@
-import { getSupabase } from './supabase';
-import { useStore } from './store';
-import type { Commessa, Vano, VoceComputo } from './types';
+import { supabase, isSupabaseNetworkError } from './supabase';
+import {
+  normalizzaVoceComputo,
+  serializzaVincoliEDettagli,
+  deserializzaVincoliEDettagli,
+  type Commessa,
+  type VerificaRAI,
+} from './normalizers';
 
-const isUuid = (val: string) =>
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val);
+export async function caricaDaSupabase(): Promise<Commessa[]> {
+  try {
+    const { data: authData, error: authErr } = await supabase.auth.getUser();
+    if (authErr || !authData?.user) return [];
+    const user = authData.user;
 
-const EMPTY_STEPS: boolean[] = [false, false, false, false, false, false];
+    const { data: commesseRows, error: errCommesse } = await supabase
+      .from('commesse')
+      .select('*')
+      .eq('user_id', user.id)
+      .order('updated_at', { ascending: false });
 
-export async function caricaDaSupabase() {
-  const sb = getSupabase();
-  if (!sb) return null;
-
-  const {
-    data: { user },
-  } = await sb.auth.getUser();
-  if (!user) return null;
-
-  const { data: commesseRows, error } = await sb
-    .from('commesse')
-    .select('*')
-    .order('created_at', { ascending: false });
-
-  if (error || !commesseRows || commesseRows.length === 0) return null;
-
-  const stepsLoaded: Record<string, boolean[]> = {};
-
-  const commesse: Commessa[] = commesseRows.map((r) => {
-    const dc = (r.dati_catastali ?? {}) as Record<string, unknown>;
-    const proc =
-      (dc.dettagliProcedimento as Record<string, string> | undefined) ??
-      ((r.dettagli_procedimento as Record<string, string> | undefined) ?? {});
-
-    if (Array.isArray(dc.steps)) {
-      stepsLoaded[r.id] = EMPTY_STEPS.map((_, idx) => Boolean(dc.steps[idx]));
+    if (errCommesse || !commesseRows) {
+      if (!isSupabaseNetworkError(errCommesse)) {
+        console.error('Errore caricamento commesse Supabase:', errCommesse);
+      }
+      return [];
     }
 
-    return {
-      id: r.id,
-      codice: r.codice_commessa,
-      titolo: r.titolo,
-      indirizzo: r.indirizzo ?? '',
-      municipio: r.municipio ?? 'Municipio I',
-      foglio: String(dc.foglio ?? ''),
-      particella: String(dc.particella ?? ''),
-      subalterno: String(dc.subalterno ?? ''),
-      categoriaCatastale: String(dc.categoria ?? 'A/2'),
-      rendita: String(dc.rendita ?? ''),
-      tipologia: r.tipologia_intervento ?? 'Manutenzione Straordinaria CILA',
-      tessutoPRG: r.tessuto_prg ?? '',
-      cartaQualita: Boolean(r.carta_qualita),
-      vincoloSoprintendenza: Boolean(r.vincoli_note),
-      dettagliProcedimento: proc,
-      createdAt: r.created_at,
-    } as Commessa;
-  });
+    const commessaIds = commesseRows.map((c: any) => c.id);
+    if (commessaIds.length === 0) return [];
 
-  const [raiRes, vociRes] = await Promise.all([
-    sb.from('verifiche_rai').select('*'),
-    sb.from('voci_computo').select('*').order('ordine', { ascending: true }),
-  ]);
+    const [
+      { data: raiRows, error: errRaiRead },
+      { data: vociRows, error: errVociRead },
+    ] = await Promise.all([
+      supabase.from('verifiche_rai').select('*').in('commessa_id', commessaIds),
+      supabase.from('voci_computo').select('*').in('commessa_id', commessaIds),
+    ]);
 
-  const vani: Record<string, Vano[]> = {};
-  (raiRes.data ?? []).forEach((v) => {
-    if (!vani[v.commessa_id]) vani[v.commessa_id] = [];
-    vani[v.commessa_id].push({
-      id: v.id,
-      nome: v.nome_vano,
-      destinazione: v.destinazione_uso,
-      superficie: Number(v.superficie_calpestabile) || 0,
-      superfFinestrata: Number(v.superficie_finestrata_apribile) || 0,
-      altezzaMedia: Number(v.altezza_media_ponderale) || 2.7,
-      vmc: (v.note_tecniche ?? '').includes('VMC'),
+    if (errRaiRead && !isSupabaseNetworkError(errRaiRead)) {
+      console.error('Errore lettura verifiche RAI Supabase:', errRaiRead);
+    }
+    if (errVociRead && !isSupabaseNetworkError(errVociRead)) {
+      console.error('Errore lettura voci computo Supabase:', errVociRead);
+    }
+
+    return commesseRows.map((r: any): Commessa => {
+      const { vincoloSoprintendenza, dettagliProcedimento } = deserializzaVincoliEDettagli(
+        r.vincoli_note
+      );
+
+      const verificheRAI: VerificaRAI[] = (raiRows || [])
+        .filter((v: any) => v.commessa_id === r.id)
+        .map((v: any) => ({
+          id: v.id,
+          nomeVano: v.nome_vano || '',
+          destinazione: v.destinazione || 'Soggiorno',
+          superficieUtile: Number(v.superficie_utile) || 0,
+          superficieFinestrata: Number(v.superficie_finestrata) || 0,
+          altezzaMedia: Number(v.altezza_media) || 0,
+          conforme: Boolean(v.conforme),
+          note: v.note || '',
+        }));
+
+      const vociComputo = (vociRows || [])
+        .filter((v: any) => v.commessa_id === r.id)
+        .map((v: any) =>
+          normalizzaVoceComputo({
+            id: v.id,
+            codice: v.codice_prezzario,
+            codicePrezzario: v.codice_prezzario,
+            descrizione: v.descrizione,
+            categoria: v.categoria_wbs,
+            wbs: v.categoria_wbs,
+            unitaMisura: v.unita_misura,
+            um: v.unita_misura,
+            quantita: v.quantita,
+            prezzoUnitario: v.prezzo_unitario,
+            sicurezza: Boolean(v.is_sicurezza_non_ribassabile),
+          })
+        );
+
+      return {
+        id: r.id,
+        codiceCommessa: r.codice_commessa || '',
+        titolo: r.titolo || '',
+        committente: r.committente || '',
+        indirizzo: r.indirizzo || '',
+        municipio: r.municipio || 'Municipio I',
+        foglio: r.foglio || '',
+        particella: r.particella || '',
+        subalterno: r.subalterno || '',
+        categoriaCatastale: r.categoria_catastale || 'A/2',
+        zonaNTC: r.zona_ntc || 'ZONA_3',
+        vincoloSoprintendenza,
+        dettagliProcedimento,
+        stato: r.stato || 'In Corso',
+        verificheRAI,
+        vociComputo,
+      };
     });
-  });
-
-  const voci: Record<string, VoceComputo[]> = {};
-  (vociRes.data ?? []).forEach((vc) => {
-    if (!voci[vc.commessa_id]) voci[vc.commessa_id] = [];
-    const codice = vc.codice_prezzario ?? '';
-    const categoria = vc.categoria_wbs ?? 'Opere edili';
-    const um = vc.unita_misura ?? 'mq';
-    const q = Number(vc.quantita) || 0;
-    const p = Number(vc.prezzo_unitario) || 0;
-    const sicurezza = Boolean(vc.is_sicurezza_non_ribassabile);
-
-    voci[vc.commessa_id].push({
-      id: vc.id,
-      codice,
-      codicePrezzario: codice,
-      categoria,
-      wbs: categoria,
-      descrizione: vc.descrizione ?? '',
-      unitaMisura: um,
-      um,
-      quantita: q,
-      prezzoUnitario: p,
-      prezzo: p,
-      importo: Number((q * p).toFixed(2)),
-      oneriSicurezza: sicurezza,
-      sicurezza,
-    });
-  });
-
-  return { commesse, vani, voci, steps: stepsLoaded };
+  } catch (err) {
+    if (!isSupabaseNetworkError(err)) {
+      console.error('Errore imprevisto caricamento Supabase:', err);
+    }
+    return [];
+  }
 }
 
 export async function sincronizzaCommessaSuSupabase(
-  c: Commessa,
-  vaniCommessa: Vano[] = [],
-  vociCommessa: VoceComputo[] = []
-) {
-  const sb = getSupabase();
-  if (!sb) throw new Error('Client Supabase non configurato');
+  commessa: Commessa,
+  vaniOverride?: any[],
+  vociOverride?: any[]
+): Promise<boolean> {
+  try {
+    const { data: authData, error: authErr } = await supabase.auth.getUser();
+    if (authErr || !authData?.user) return false;
+    const user = authData.user;
 
-  const {
-    data: { user },
-  } = await sb.auth.getUser();
-  if (!user) {
-    throw new Error('Effettua il login per sincronizzare su Cloud');
-  }
-
-  const currentState = useStore.getState();
-  const stepsCommessa = currentState.steps?.[c.id] ?? EMPTY_STEPS;
-  const dettagliProc =
-    ((c as unknown as { dettagliProcedimento?: Record<string, string> })
-      .dettagliProcedimento) ?? {};
-
-  let safeCommessaId = c.id;
-  if (!isUuid(c.id)) {
-    safeCommessaId = crypto.randomUUID();
-    useStore.setState((prev) => {
-      const nextSteps = { ...prev.steps };
-      if (prev.steps?.[c.id]) {
-        nextSteps[safeCommessaId] = prev.steps[c.id];
-      }
-      return {
-        commesse: prev.commesse.map((item) =>
-          item.id === c.id ? { ...item, id: safeCommessaId } : item
-        ),
-        attivaId: prev.attivaId === c.id ? safeCommessaId : prev.attivaId,
-        vani: {
-          ...prev.vani,
-          [safeCommessaId]: prev.vani[c.id] ?? vaniCommessa,
-        },
-        voci: {
-          ...prev.voci,
-          [safeCommessaId]: prev.voci[c.id] ?? vociCommessa,
-        },
-        steps: nextSteps,
-      };
-    });
-  }
-
-  const { error: errComm } = await sb.from('commesse').upsert(
-    {
-      id: safeCommessaId,
+    const payloadCommessa = {
+      id: commessa.id,
       user_id: user.id,
-      codice_commessa: c.codice,
-      titolo: c.titolo,
-      indirizzo: c.indirizzo,
-      municipio: c.municipio,
-      dati_catastali: {
-        foglio: c.foglio ?? '',
-        particella: c.particella ?? '',
-        subalterno: c.subalterno ?? '',
-        categoria: c.categoriaCatastale ?? 'A/2',
-        rendita: c.rendita ?? '',
-        dettagliProcedimento: dettagliProc,
-        steps: stepsCommessa,
-      },
-      tipologia_intervento: c.tipologia ?? 'Manutenzione Straordinaria CILA',
-      tessuto_prg: c.tessutoPRG ?? '',
-      carta_qualita: Boolean(c.cartaQualita),
-      vincoli_note: c.vincoloSoprintendenza ? 'Vincolo D.Lgs 42/2004' : '',
-    },
-    { onConflict: 'id' }
-  );
-  if (errComm) throw new Error(`Commessa: ${errComm.message}`);
+      codice_commessa: commessa.codiceCommessa,
+      titolo: commessa.titolo,
+      committente: commessa.committente,
+      indirizzo: commessa.indirizzo,
+      municipio: commessa.municipio,
+      foglio: commessa.foglio,
+      particella: commessa.particella,
+      subalterno: commessa.subalterno,
+      categoria_catastale: commessa.categoriaCatastale,
+      zona_ntc: commessa.zonaNTC,
+      vincoli_note: serializzaVincoliEDettagli(
+        Boolean(commessa.vincoloSoprintendenza),
+        commessa.dettagliProcedimento
+      ),
+      stato: commessa.stato,
+      updated_at: new Date().toISOString(),
+    };
 
-  const { error: delRaiErr } = await sb
-    .from('verifiche_rai')
-    .delete()
-    .eq('commessa_id', safeCommessaId);
-  if (delRaiErr) throw new Error(`Pulizia RAI: ${delRaiErr.message}`);
+    const { error: errUpsert } = await supabase
+      .from('commesse')
+      .upsert(payloadCommessa, { onConflict: 'id' });
 
-  if (vaniCommessa.length > 0) {
-    const { error: errRai } = await sb.from('verifiche_rai').insert(
-      vaniCommessa.map((v) => ({
-        id: isUuid(v.id) ? v.id : crypto.randomUUID(),
-        commessa_id: safeCommessaId,
-        nome_vano: v.nome || 'Vano senza nome',
-        destinazione_uso: v.destinazione || 'Soggiorno',
-        superficie_calpestabile: Number(v.superficie) || 0,
-        superficie_finestrata_apribile: Number(v.superfFinestrata) || 0,
-        altezza_media_ponderale: Number(v.altezzaMedia) || 2.7,
-        note_tecniche: v.vmc ? 'VMC attiva' : '',
-      }))
-    );
-    if (errRai) throw new Error(`Vani RAI: ${errRai.message}`);
-  }
+    if (errUpsert) {
+      if (!isSupabaseNetworkError(errUpsert)) {
+        console.error('Errore salvataggio commessa Supabase:', errUpsert);
+      }
+      return false;
+    }
 
-  const { error: delVociErr } = await sb
-    .from('voci_computo')
-    .delete()
-    .eq('commessa_id', safeCommessaId);
-  if (delVociErr) throw new Error(`Pulizia computo: ${delVociErr.message}`);
+    const raiFonte: VerificaRAI[] =
+      Array.isArray(commessa.verificheRAI) && commessa.verificheRAI.length > 0
+        ? commessa.verificheRAI
+        : Array.isArray(vaniOverride)
+          ? vaniOverride.map((v: any, i: number) => ({
+              id: v?.id ?? `${commessa.id}-rai-${i}`,
+              nomeVano: v?.nomeVano ?? v?.nome ?? `Vano ${i + 1}`,
+              destinazione: v?.destinazione ?? 'Soggiorno',
+              superficieUtile: Number(
+                v?.superficieUtile ?? v?.superficie ?? v?.superficieMq ?? v?.mq ?? 0
+              ),
+              superficieFinestrata: Number(
+                v?.superficieFinestrata ?? v?.superfFinestrata ?? 0
+              ),
+              altezzaMedia: Number(v?.altezzaMedia ?? v?.altezza ?? 2.7),
+              conforme: Boolean(v?.conforme ?? true),
+              note: v?.note ?? '',
+            }))
+          : [];
 
-  if (vociCommessa.length > 0) {
-    const { error: errVoci } = await sb.from('voci_computo').insert(
-      vociCommessa.map((vc, idx) => ({
-        id: isUuid(vc.id) ? vc.id : crypto.randomUUID(),
-        commessa_id: safeCommessaId,
-        ordine: idx + 1,
-        codice_prezzario: vc.codicePrezzario || vc.codice || 'A 01.01.001.a',
-        categoria_wbs: vc.wbs || vc.categoria || 'Opere edili',
-        descrizione: vc.descrizione || 'Voce di computo',
-        unita_misura: vc.um || vc.unitaMisura || 'mq',
-        quantita: Number(vc.quantita) || 0,
-        prezzo_unitario: Number(vc.prezzoUnitario ?? vc.prezzo) || 0,
-        is_sicurezza_non_ribassabile: Boolean(vc.oneriSicurezza ?? vc.sicurezza),
-      }))
-    );
-    if (errVoci) throw new Error(`Voci computo: ${errVoci.message}`);
+    if (raiFonte.length > 0) {
+      const raiPayload = raiFonte.map((v) => ({
+        id: v.id,
+        commessa_id: commessa.id,
+        nome_vano: v.nomeVano,
+        destinazione: v.destinazione,
+        superficie_utile: v.superficieUtile,
+        superficie_finestrata: v.superficieFinestrata,
+        altezza_media: v.altezzaMedia,
+        conforme: v.conforme,
+        note: v.note || '',
+      }));
+
+      const { error: errRaiUpsert } = await supabase
+        .from('verifiche_rai')
+        .upsert(raiPayload, { onConflict: 'id' });
+      if (errRaiUpsert) {
+        if (!isSupabaseNetworkError(errRaiUpsert)) {
+          console.error('Errore salvataggio verifiche RAI:', errRaiUpsert);
+        }
+        return false;
+      }
+
+      const idsAttivi = raiPayload.map((r) => r.id);
+      const { error: errRaiCleanup } = await supabase
+        .from('verifiche_rai')
+        .delete()
+        .eq('commessa_id', commessa.id)
+        .not('id', 'in', `(${idsAttivi.map((id) => `"${id}"`).join(',')})`);
+      if (errRaiCleanup && !isSupabaseNetworkError(errRaiCleanup)) {
+        console.error('Errore pulizia verifiche RAI rimosse:', errRaiCleanup);
+      }
+    } else if (Array.isArray(commessa.verificheRAI)) {
+      const { error: errRaiDeleteAll } = await supabase
+        .from('verifiche_rai')
+        .delete()
+        .eq('commessa_id', commessa.id);
+      if (errRaiDeleteAll && !isSupabaseNetworkError(errRaiDeleteAll)) {
+        console.error('Errore rimozione verifiche RAI:', errRaiDeleteAll);
+      }
+    }
+
+    const vociFonte =
+      Array.isArray(commessa.vociComputo) && commessa.vociComputo.length > 0
+        ? commessa.vociComputo
+        : Array.isArray(vociOverride)
+          ? vociOverride
+          : [];
+
+    if (vociFonte.length > 0) {
+      const vociPayload = vociFonte.map((rawVoce) => {
+        const vc = normalizzaVoceComputo(rawVoce);
+        return {
+          id: vc.id,
+          commessa_id: commessa.id,
+          codice_prezzario: vc.codicePrezzario || vc.codice,
+          categoria_wbs: vc.wbs || vc.categoria,
+          descrizione: vc.descrizione,
+          unita_misura: vc.um || vc.unitaMisura,
+          quantita: vc.quantita,
+          prezzo_unitario: vc.prezzoUnitario,
+          is_sicurezza_non_ribassabile: Boolean(
+            vc.sicurezza || (vc.oneriSicurezza && vc.oneriSicurezza > 0)
+          ),
+        };
+      });
+
+      const { error: errVociUpsert } = await supabase
+        .from('voci_computo')
+        .upsert(vociPayload, { onConflict: 'id' });
+      if (errVociUpsert) {
+        if (!isSupabaseNetworkError(errVociUpsert)) {
+          console.error('Errore salvataggio voci computo:', errVociUpsert);
+        }
+        return false;
+      }
+
+      const idsVociAttive = vociPayload.map((v) => v.id);
+      const { error: errVociCleanup } = await supabase
+        .from('voci_computo')
+        .delete()
+        .eq('commessa_id', commessa.id)
+        .not('id', 'in', `(${idsVociAttive.map((id) => `"${id}"`).join(',')})`);
+      if (errVociCleanup && !isSupabaseNetworkError(errVociCleanup)) {
+        console.error('Errore pulizia voci computo rimosse:', errVociCleanup);
+      }
+    } else if (Array.isArray(commessa.vociComputo)) {
+      const { error: errVociDeleteAll } = await supabase
+        .from('voci_computo')
+        .delete()
+        .eq('commessa_id', commessa.id);
+      if (errVociDeleteAll && !isSupabaseNetworkError(errVociDeleteAll)) {
+        console.error('Errore rimozione voci computo:', errVociDeleteAll);
+      }
+    }
+
+    return true;
+  } catch (err) {
+    if (!isSupabaseNetworkError(err)) {
+      console.error('Errore imprevisto sincronizzazione Supabase:', err);
+    }
+    return false;
   }
 }

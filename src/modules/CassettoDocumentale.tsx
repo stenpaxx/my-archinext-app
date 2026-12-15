@@ -10,8 +10,11 @@ import {
   Search,
   Link2,
   ScanText,
+  Sparkles,
+  Calculator,
 } from 'lucide-react';
 import { useAttiva, useStore } from '@/lib/store';
+import { normalizzaVoceComputo, type VoceComputo } from '@/lib/normalizers';
 
 export type CategoriaDocumento =
   | 'Catasto & Planimetrie'
@@ -33,6 +36,181 @@ interface DocumentoArchivio {
   dataUrl?: string;
   collegamento?: string;
 }
+
+interface VanoImportato {
+  id: string;
+  nome: string;
+  destinazione: string;
+  superficie: number;
+  superficieMq: number;
+  altezza: number;
+  altezzaMedia: number;
+  superfFinestrata: number;
+  vmc: boolean;
+  piano: string;
+}
+
+const VANI_TIPO_COMPLETI: VanoImportato[] = [
+  {
+    id: 'vano-tipo-01',
+    nome: 'Soggiorno / Pranzo',
+    destinazione: 'Soggiorno',
+    superficie: 24.5,
+    superficieMq: 24.5,
+    altezza: 3.0,
+    altezzaMedia: 3.0,
+    superfFinestrata: 3.6,
+    vmc: false,
+    piano: 'P2',
+  },
+  {
+    id: 'vano-tipo-02',
+    nome: 'Cucina Abitabile',
+    destinazione: 'Cucina',
+    superficie: 11.2,
+    superficieMq: 11.2,
+    altezza: 3.0,
+    altezzaMedia: 3.0,
+    superfFinestrata: 1.8,
+    vmc: false,
+    piano: 'P2',
+  },
+  {
+    id: 'vano-tipo-03',
+    nome: 'Camera Matrimoniale',
+    destinazione: 'Camera doppia',
+    superficie: 15.8,
+    superficieMq: 15.8,
+    altezza: 3.0,
+    altezzaMedia: 3.0,
+    superfFinestrata: 2.2,
+    vmc: false,
+    piano: 'P2',
+  },
+  {
+    id: 'vano-tipo-04',
+    nome: 'Camera Singola',
+    destinazione: 'Camera singola',
+    superficie: 10.4,
+    superficieMq: 10.4,
+    altezza: 3.0,
+    altezzaMedia: 3.0,
+    superfFinestrata: 1.5,
+    vmc: false,
+    piano: 'P2',
+  },
+  {
+    id: 'vano-tipo-05',
+    nome: 'Bagno Principale',
+    destinazione: 'Bagno',
+    superficie: 5.6,
+    superficieMq: 5.6,
+    altezza: 2.7,
+    altezzaMedia: 2.7,
+    superfFinestrata: 0.9,
+    vmc: false,
+    piano: 'P2',
+  },
+  {
+    id: 'vano-tipo-06',
+    nome: 'Bagno Cieco (con VMC)',
+    destinazione: 'Bagno cieco',
+    superficie: 4.2,
+    superficieMq: 4.2,
+    altezza: 2.4,
+    altezzaMedia: 2.4,
+    superfFinestrata: 0,
+    vmc: true,
+    piano: 'P2',
+  },
+  {
+    id: 'vano-tipo-07',
+    nome: 'Disimpegno / Ingresso',
+    destinazione: 'Disimpegno',
+    superficie: 6.3,
+    superficieMq: 6.3,
+    altezza: 2.7,
+    altezzaMedia: 2.7,
+    superfFinestrata: 0,
+    vmc: false,
+    piano: 'P2',
+  },
+];
+
+const VOCI_COMPUTO_TIPO_LAZIO = [
+  {
+    codice: 'A 1.02.14.a',
+    categoria: 'Demolizioni e Rimozioni',
+    descrizione:
+      'Demolizione di tramezzi in laterizio forato o tavelloni, spessore fino a 12 cm, compreso carico e trasporto a discarica autorizzata (FIR)',
+    um: 'm²',
+    quantita: 28.5,
+    prezzoUnitario: 18.4,
+  },
+  {
+    codice: 'A 1.03.05.b',
+    categoria: 'Demolizioni e Rimozioni',
+    descrizione:
+      'Rimozione di pavimenti e rivestimenti in ceramica o marmette, compreso sottofondo di allettamento fino a 5 cm',
+    um: 'm²',
+    quantita: 78.0,
+    prezzoUnitario: 22.1,
+  },
+  {
+    codice: 'A 4.02.10.a',
+    categoria: 'Murature e Divisori',
+    descrizione:
+      'Parete divisoria in cartongesso a doppia lastra per lato su orditura metallica zincata da 75 mm con materassino isolante in lana minerale',
+    um: 'm²',
+    quantita: 34.0,
+    prezzoUnitario: 64.5,
+  },
+  {
+    codice: 'A 13.01.08.c',
+    categoria: 'Pavimenti e Rivestimenti',
+    descrizione:
+      'Fornitura e posa in opera di pavimento in gres porcellanato rettificato prima scelta, incluso collante cementizio migliorato e stuccatura fughe',
+    um: 'm²',
+    quantita: 78.0,
+    prezzoUnitario: 58.0,
+  },
+  {
+    codice: 'E 2.01.12.a',
+    categoria: 'Impianto Elettrico (CEI 64-8)',
+    descrizione:
+      'Punto luce o presa FM incassato completo di tubazione corrugata, conduttori N07V-K, scatola portafrutto e frutto serie civile',
+    um: 'cad',
+    quantita: 42.0,
+    prezzoUnitario: 68.0,
+  },
+  {
+    codice: 'I 3.02.04.b',
+    categoria: 'Impianto Idrico-Sanitario & VMC',
+    descrizione:
+      'Punto acqua carico e scarico per apparecchio sanitario eseguito con tubazione multistrato coibentata, raccordi a pressare e prove di tenuta',
+    um: 'cad',
+    quantita: 9.0,
+    prezzoUnitario: 245.0,
+  },
+  {
+    codice: 'I 5.04.02.a',
+    categoria: 'Impianto Idrico-Sanitario & VMC',
+    descrizione:
+      'Fornitura e posa di aspiratore elicoidale temporizzato / VMC puntuale per bagno cieco completo di condotta di espulsione e griglia esterna',
+    um: 'cad',
+    quantita: 1.0,
+    prezzoUnitario: 390.0,
+  },
+  {
+    codice: 'A 16.01.03.a',
+    categoria: 'Tinteggiature e Finiture',
+    descrizione:
+      'Rasatura a gesso su intonaci civili e tinteggiatura a due mani con idropittura lavabile traspirante su pareti e soffitti',
+    um: 'm²',
+    quantita: 245.0,
+    prezzoUnitario: 14.8,
+  },
+];
 
 const CATEGORIE: CategoriaDocumento[] = [
   'Catasto & Planimetrie',
@@ -86,6 +264,145 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
+function parseNum(val: unknown, fallback = 0): number {
+  if (typeof val === 'number') return Number.isFinite(val) ? val : fallback;
+  const cleaned = String(val ?? '')
+    .replace(/€/g, '')
+    .replace(/\s+/g, '')
+    .replace(/\.(?=\d{3}(?:,|$))/g, '')
+    .replace(',', '.')
+    .trim();
+  const n = parseFloat(cleaned);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+function parseBool(val: unknown): boolean {
+  const s = String(val ?? '').trim().toLowerCase();
+  return s === 'true' || s === '1' || s === 'si' || s === 'sì' || s === 'yes';
+}
+
+function parseCsvEstrattore(testo: string): {
+  vani: VanoImportato[];
+  voci: VoceComputo[];
+} {
+  const righe = testo
+    .split(/\r?\n/)
+    .map((r) => r.trim())
+    .filter(Boolean);
+  if (righe.length < 2) return { vani: [], voci: [] };
+
+  const delim = righe[0].includes(';') ? ';' : ',';
+  const headers = righe[0]
+    .split(delim)
+    .map((h) => h.trim().toLowerCase().replace(/^"|"$/g, ''));
+
+  const isComputo = headers.some((h) =>
+    [
+      'prezzo',
+      'prezzounitario',
+      'prezzo_unitario',
+      'importo',
+      'tariffa',
+      'articolo',
+      'lavorazione',
+      'descrizione',
+      'quantita',
+      'qta',
+    ].includes(h)
+  );
+
+  if (isComputo) {
+    const idxCod = headers.findIndex((h) =>
+      ['codice', 'articolo', 'tariffa', 'cod', 'voce'].includes(h)
+    );
+    const idxCat = headers.findIndex((h) =>
+      ['categoria', 'capitolo', 'wbs', 'gruppo'].includes(h)
+    );
+    const idxDesc = headers.findIndex((h) =>
+      ['descrizione', 'lavorazione', 'oggetto', 'voce_descrizione'].includes(h)
+    );
+    const idxUm = headers.findIndex((h) =>
+      ['um', 'u.m.', 'unita', 'unita_misura', 'misura'].includes(h)
+    );
+    const idxQta = headers.findIndex((h) =>
+      ['quantita', 'qta', 'quantità', 'q.ta'].includes(h)
+    );
+    const idxPrezzo = headers.findIndex((h) =>
+      ['prezzounitario', 'prezzo_unitario', 'prezzo', 'pu', 'costo'].includes(h)
+    );
+
+    const vociEstratte: VoceComputo[] = [];
+    for (let i = 1; i < righe.length; i++) {
+      const celle = righe[i].split(delim).map((c) => c.trim().replace(/^"|"$/g, ''));
+      if (celle.every((c) => !c)) continue;
+
+      const descrizione =
+        (idxDesc >= 0 ? celle[idxDesc] : celle[1] || celle[0]) || `Voce computo ${i}`;
+      const quantita = parseNum(idxQta >= 0 ? celle[idxQta] : celle[3], 1);
+      const prezzoUnitario = parseNum(idxPrezzo >= 0 ? celle[idxPrezzo] : celle[4], 0);
+      if (!descrizione && prezzoUnitario <= 0) continue;
+
+      vociEstratte.push(
+        normalizzaVoceComputo({
+          id: `voce-csv-${Date.now()}-${i}-${Math.random().toString(36).slice(2, 6)}`,
+          codice:
+            (idxCod >= 0 ? celle[idxCod] : celle[0]) || `LAZ.${String(i).padStart(3, '0')}`,
+          categoria: (idxCat >= 0 ? celle[idxCat] : '') || 'Opere Edili',
+          descrizione,
+          um: (idxUm >= 0 ? celle[idxUm] : '') || 'a corpo',
+          quantita,
+          prezzoUnitario,
+        })
+      );
+    }
+    return { vani: [], voci: vociEstratte };
+  }
+
+  const idxNome = headers.findIndex((h) =>
+    ['nome', 'vano', 'locale', 'ambiente', 'denominazione'].includes(h)
+  );
+  const idxDest = headers.findIndex((h) =>
+    ['destinazione', 'uso', 'tipologia', 'categoria'].includes(h)
+  );
+  const idxSup = headers.findIndex((h) =>
+    ['superficie', 'sup', 'mq', 'area', 'superficie_mq'].includes(h)
+  );
+  const idxAlt = headers.findIndex((h) =>
+    ['altezza', 'alt', 'h', 'h_media', 'altezza_media'].includes(h)
+  );
+  const idxFin = headers.findIndex((h) =>
+    ['superffinestrata', 'finestrata', 'sup_fin', 'finestre', 'rai', 'sup_finestrata'].includes(h)
+  );
+  const idxVmc = headers.findIndex((h) => ['vmc', 'ventilazione', 'areazione'].includes(h));
+  const idxPiano = headers.findIndex((h) => ['piano', 'livello'].includes(h));
+
+  const vaniEstratti: VanoImportato[] = [];
+  for (let i = 1; i < righe.length; i++) {
+    const celle = righe[i].split(delim).map((c) => c.trim().replace(/^"|"$/g, ''));
+    if (celle.every((c) => !c)) continue;
+
+    const nome = (idxNome >= 0 ? celle[idxNome] : celle[0]) || `Vano ${i}`;
+    const superficie = parseNum(idxSup >= 0 ? celle[idxSup] : celle[2], 0);
+    if (!nome && superficie <= 0) continue;
+
+    const altezza = parseNum(idxAlt >= 0 ? celle[idxAlt] : '', 2.7);
+
+    vaniEstratti.push({
+      id: `vano-csv-${Date.now()}-${i}-${Math.random().toString(36).slice(2, 6)}`,
+      nome,
+      destinazione: (idxDest >= 0 ? celle[idxDest] : '') || 'Locale residenziale',
+      superficie,
+      superficieMq: superficie,
+      altezza,
+      altezzaMedia: altezza,
+      superfFinestrata: parseNum(idxFin >= 0 ? celle[idxFin] : '', 0),
+      vmc: idxVmc >= 0 ? parseBool(celle[idxVmc]) : false,
+      piano: (idxPiano >= 0 ? celle[idxPiano] : '') || 'P1',
+    });
+  }
+  return { vani: vaniEstratti, voci: [] };
+}
+
 async function docToFile(doc: DocumentoArchivio): Promise<File | null> {
   if (!doc.dataUrl) return null;
   try {
@@ -100,8 +417,10 @@ async function docToFile(doc: DocumentoArchivio): Promise<File | null> {
 }
 
 export function CassettoDocumentale() {
-  const { commessa } = useAttiva();
-  const importaDaDocumento = useStore((s) => s.importaDaDocumento);
+  const attivaHook = (useAttiva?.() ?? {}) as { commessa?: any; commessaAttiva?: any };
+  const commessa = attivaHook.commessa ?? attivaHook.commessaAttiva ?? null;
+
+  const importaDaDocumento = useStore((s: any) => s?.importaDaDocumento);
   const commessaId = commessa?.id ?? 'default';
 
   const [documenti, setDocumenti] = useState<DocumentoArchivio[]>(() =>
@@ -142,23 +461,127 @@ export function CassettoDocumentale() {
     return <div className="p-10 text-zinc-600">Nessuna commessa attiva.</div>;
   }
 
+  const salvaVaniNelloStore = (nuoviVani: VanoImportato[], etichettaFonte: string) => {
+    useStore.setState((prev: any) => {
+      const precedenti = Array.isArray(prev?.vani?.[commessa.id]) ? prev.vani[commessa.id] : [];
+      return {
+        ...prev,
+        vani: {
+          ...(prev?.vani ?? {}),
+          [commessa.id]: [...precedenti, ...nuoviVani],
+        },
+      };
+    });
+    return `Importati ${nuoviVani.length} vani da ${etichettaFonte} in Audit & Abachi`;
+  };
+
+  const salvaVociComputoNelloStore = (nuoveVoci: VoceComputo[], etichettaFonte: string) => {
+    useStore.setState((prev: any) => {
+      const precedentiMap = Array.isArray(prev?.voci?.[commessa.id]) ? prev.voci[commessa.id] : [];
+      const tutteVoci = [...precedentiMap, ...nuoveVoci];
+
+      const commesseAggiornate = Array.isArray(prev?.commesse)
+        ? prev.commesse.map((c: any) =>
+            c.id === commessa.id
+              ? {
+                  ...c,
+                  vociComputo: [
+                    ...(Array.isArray(c.vociComputo) ? c.vociComputo : []),
+                    ...nuoveVoci,
+                  ],
+                }
+              : c
+          )
+        : prev?.commesse;
+
+      const commessaAttivaAggiornata =
+        prev?.commessaAttiva?.id === commessa.id
+          ? {
+              ...prev.commessaAttiva,
+              vociComputo: [
+                ...(Array.isArray(prev.commessaAttiva.vociComputo)
+                  ? prev.commessaAttiva.vociComputo
+                  : []),
+                ...nuoveVoci,
+              ],
+            }
+          : prev?.commessaAttiva;
+
+      return {
+        ...prev,
+        voci: {
+          ...(prev?.voci ?? {}),
+          [commessa.id]: tutteVoci,
+        },
+        commesse: commesseAggiornate,
+        commessaAttiva: commessaAttivaAggiornata,
+      };
+    });
+    return `Collegate ${nuoveVoci.length} voci di computo da ${etichettaFonte} al Quadro Economico`;
+  };
+
+  const handleCaricaVaniTipo = () => {
+    const vaniConIdUnico = VANI_TIPO_COMPLETI.map((v, idx) => ({
+      ...v,
+      id: `${v.id}-${Date.now()}-${idx}`,
+    }));
+    const msg = salvaVaniNelloStore(vaniConIdUnico, 'modello tipo vani');
+    setEsitoCollegamento(msg);
+  };
+
+  const handleCaricaComputoTipo = () => {
+    const vociNormalizzate = VOCI_COMPUTO_TIPO_LAZIO.map((v, idx) =>
+      normalizzaVoceComputo({
+        ...v,
+        id: `voce-lazio-${Date.now()}-${idx}`,
+      })
+    );
+    const msg = salvaVociComputoNelloStore(vociNormalizzate, 'Prezzario Lazio tipo');
+    setEsitoCollegamento(msg);
+  };
+
   const eseguiEstrazioneSuFile = async (
     file: File,
     categoria: CategoriaDocumento
   ): Promise<string> => {
-    if (typeof importaDaDocumento !== 'function') {
-      return 'Archiviato nel fascicolo della commessa';
+    if (typeof importaDaDocumento === 'function') {
+      try {
+        const res = await importaDaDocumento(file, {
+          commessaId: commessa.id,
+          categoria,
+          modalita: 'unisci',
+        });
+        if (res?.riepilogo) return res.riepilogo;
+      } catch {
+        // Fallback locale su CSV
+      }
     }
-    try {
-      const res = await importaDaDocumento(file, {
-        commessaId: commessa.id,
-        categoria,
-        modalita: 'unisci',
-      });
-      return res?.riepilogo || 'Collegato alla commessa attiva';
-    } catch {
-      return 'Archiviato nel fascicolo della commessa';
+
+    const lower = file.name.toLowerCase();
+    if (
+      lower.endsWith('.csv') ||
+      lower.endsWith('.txt') ||
+      file.type.includes('csv') ||
+      file.type.includes('text/plain')
+    ) {
+      try {
+        const testo = await file.text();
+        const { vani, voci } = parseCsvEstrattore(testo);
+        const esiti: string[] = [];
+        if (vani.length > 0) {
+          esiti.push(salvaVaniNelloStore(vani, file.name));
+        }
+        if (voci.length > 0) {
+          esiti.push(salvaVociComputoNelloStore(voci, file.name));
+        }
+        if (esiti.length > 0) return esiti.join(' · ');
+        return 'CSV archiviato nel fascicolo (nessuna riga vani o computo valida trovata)';
+      } catch {
+        return 'CSV archiviato nel fascicolo della commessa';
+      }
     }
+
+    return 'Archiviato nel fascicolo della commessa';
   };
 
   const processFiles = (fileList: FileList | null) => {
@@ -236,22 +659,48 @@ export function CassettoDocumentale() {
     return matchCat && matchText;
   });
 
+  const codiceCommessa = commessa.codice ?? commessa.codiceCommessa ?? '';
+
   return (
     <div className="space-y-4">
-      <header className="flex flex-wrap items-start justify-between gap-3">
+      <header className="bg-white rounded-xl border border-zinc-300 p-4 sm:p-5 flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-zinc-950">
+          <div className="flex items-center gap-2 text-xs font-mono text-zinc-500">
+            <FolderArchive size={14} className="text-zinc-800" />
+            <span>ARCHIVIO · FASCICOLO DIGITALE &amp; IMPORT CSV</span>
+          </div>
+          <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-zinc-950 mt-1">
             Cassetto Documentale Commessa
           </h1>
           <p className="text-xs sm:text-sm text-zinc-700 mt-0.5">
-            Fascicolo digitale collegato ad Audit &amp; RAI, Abachi e Computo. Commessa:{' '}
-            <strong className="text-zinc-950">{commessa.codice}</strong>
+            Fascicolo digitale collegato ad Audit &amp; RAI, Abachi e Computo · Commessa{' '}
+            <strong className="text-zinc-950">{codiceCommessa}</strong>
           </p>
         </div>
 
-        <span className="text-xs font-mono px-2.5 py-1 rounded-lg bg-white border border-zinc-300 text-zinc-900 font-semibold">
-          {documenti.length} documenti in fascicolo
-        </span>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={handleCaricaVaniTipo}
+            title="Popola subito la commessa con 7 vani residenziali tipo per testare RAI e Abachi"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-zinc-950 px-3 py-1.5 text-xs font-semibold text-white hover:bg-zinc-800 transition-colors"
+          >
+            <Sparkles size={13} />
+            <span>Carica Vani Tipo</span>
+          </button>
+          <button
+            type="button"
+            onClick={handleCaricaComputoTipo}
+            title="Carica 8 voci di computo tipo del Prezzario Lazio collegate alla commessa"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-600 transition-colors"
+          >
+            <Calculator size={13} />
+            <span>Carica Computo Tipo</span>
+          </button>
+          <span className="text-xs font-mono px-2.5 py-1.5 rounded-lg bg-zinc-100 border border-zinc-300 text-zinc-900 font-semibold">
+            {documenti.length} documenti
+          </span>
+        </div>
       </header>
 
       <section className="rounded-xl bg-white border border-zinc-300 p-4 space-y-3">
@@ -293,6 +742,7 @@ export function CassettoDocumentale() {
             processFiles(e.dataTransfer.files);
           }}
           onClick={() => fileInputRef.current?.click()}
+          title="Clicca per selezionare uno o più file (CSV vani, CSV computo, PDF, DWG) o trascinali qui"
           className={`cursor-pointer rounded-xl border-2 border-dashed p-6 text-center transition-colors ${
             isDragging
               ? 'border-zinc-950 bg-zinc-100'
@@ -314,8 +764,8 @@ export function CassettoDocumentale() {
             Trascina qui i file della commessa oppure clicca per selezionarli
           </p>
           <p className="text-[11px] text-zinc-600 mt-1 font-mono">
-            PDF, DWG, DXF, XLSX, DOCX, CSV, JSON, JPG/PNG · Sincronizzati con commessa{' '}
-            {commessa.codice}
+            CSV Vani, CSV Computo, PDF, DWG, DXF, XLSX, DOCX, JSON · Sincronizzati con{' '}
+            {codiceCommessa}
           </p>
         </div>
 
@@ -351,6 +801,7 @@ export function CassettoDocumentale() {
           <select
             value={filtroCategoria}
             onChange={(e) => setFiltroCategoria(e.target.value)}
+            title="Filtra i documenti del fascicolo per categoria"
             className="rounded-lg border border-zinc-300 bg-white px-2.5 py-1.5 text-xs font-medium text-zinc-950 focus:outline-none focus:border-zinc-950"
           >
             <option value="TUTTE">Tutte le categorie ({documenti.length})</option>
@@ -432,17 +883,17 @@ export function CassettoDocumentale() {
                           type="button"
                           disabled={isExtracting}
                           onClick={() => void handleEstraiDocumentoEsistente(doc)}
-                          title="Estrai vani, misure e gialli/rossi per Audit RAI e Abachi"
+                          title="Estrai nuovamente vani o voci di computo dal file salvato"
                           className="inline-flex items-center gap-1 rounded-lg border border-emerald-600 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-900 hover:bg-emerald-100 disabled:opacity-50 transition-colors"
                         >
                           <ScanText size={12} />
-                          <span>{isExtracting ? 'Lettura...' : 'Leggi in Audit & Vani'}</span>
+                          <span>{isExtracting ? 'Lettura...' : 'Leggi in Audit / Computo'}</span>
                         </button>
                         <a
                           href={doc.dataUrl}
                           target="_blank"
                           rel="noreferrer"
-                          title="Anteprima"
+                          title="Apri un'anteprima del file in una nuova scheda"
                           className="inline-flex items-center gap-1 rounded-lg border border-zinc-300 bg-white px-2.5 py-1 text-[11px] font-medium text-zinc-900 hover:border-zinc-950"
                         >
                           <Eye size={12} />
@@ -451,7 +902,7 @@ export function CassettoDocumentale() {
                         <a
                           href={doc.dataUrl}
                           download={doc.nome}
-                          title="Scarica file"
+                          title="Scarica una copia locale di questo file"
                           className="inline-flex items-center gap-1 rounded-lg border border-zinc-300 bg-white px-2.5 py-1 text-[11px] font-medium text-zinc-900 hover:border-zinc-950"
                         >
                           <Download size={12} />
@@ -462,7 +913,7 @@ export function CassettoDocumentale() {
                     <button
                       type="button"
                       onClick={() => rimuoviDoc(doc.id)}
-                      title="Elimina documento"
+                      title="Elimina questo documento dal fascicolo della commessa"
                       className="p-1.5 rounded-lg text-zinc-400 hover:text-red-600 hover:bg-red-50 transition-colors"
                     >
                       <Trash2 size={14} />

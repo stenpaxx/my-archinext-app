@@ -1,87 +1,143 @@
 import * as XLSX from 'xlsx';
-import type { AbacoInfissi, AbacoSanitari, Commessa, Vano, VoceComputo } from './types';
+import { normalizzaVoceComputo, type Commessa, type VoceComputo } from './normalizers';
+import { useAppStore } from './store';
 
-const eur = (n: number) =>
-  n.toLocaleString('it-IT', { style: 'currency', currency: 'EUR' });
+export function esportaComputoExcel(commessa: Commessa, vociOverride?: VoceComputo[]): void {
+  const codiceCommessa =
+    (commessa as Commessa & { codice?: string }).codiceCommessa ||
+    (commessa as Commessa & { codice?: string }).codice ||
+    '';
 
-export function esportaExcel(
-  commessa: Commessa,
-  voci: VoceComputo[],
-  infissi: AbacoInfissi[],
-  sanitari: AbacoSanitari[],
-  vani: Vano[]
-) {
-  const lavori = voci.filter((v) => !v.oneriSicurezza);
-  const sicurezza = voci.filter((v) => v.oneriSicurezza);
-  const totLavori = lavori.reduce((a, v) => a + v.quantita * v.prezzoUnitario, 0);
-  const totSicurezza = sicurezza.reduce((a, v) => a + v.quantita * v.prezzoUnitario, 0);
+  let sorgenteVoci: VoceComputo[] = vociOverride ?? commessa.vociComputo ?? [];
+  if ((!sorgenteVoci || sorgenteVoci.length === 0) && commessa?.id) {
+    try {
+      const storeVoci = (useAppStore.getState?.() as { voci?: Record<string, unknown[]> } | undefined)
+        ?.voci?.[commessa.id];
+      if (Array.isArray(storeVoci) && storeVoci.length > 0) {
+        sorgenteVoci = storeVoci as VoceComputo[];
+      }
+    } catch {
+      // ignora se lo store non è accessibile
+    }
+  }
 
-  const header = ['Codice Prezzario Lazio', 'Categoria WBS', 'Descrizione', 'UM', 'Quantità', 'Prezzo Unitario (€)', 'Importo (€)', 'Oneri Sicurezza'];
+  const vociNormalizzate = sorgenteVoci.map((rawVoce) => {
+    const vc = normalizzaVoceComputo(rawVoce);
+    const importo = Number((vc.quantita * vc.prezzoUnitario).toFixed(2));
+    return {
+      codice: vc.codicePrezzario || vc.codice,
+      categoriaWbs: vc.wbs || vc.categoria,
+      descrizione: vc.descrizione,
+      um: vc.um || vc.unitaMisura,
+      quantita: vc.quantita,
+      prezzoUnitario: vc.prezzoUnitario,
+      importo,
+      sicurezza: vc.sicurezza ? 'SI' : 'NO',
+    };
+  });
 
-  const riga = (v: VoceComputo) => [
-    v.codicePrezzario, v.wbs, v.descrizione, v.um,
-    v.quantita, v.prezzoUnitario,
-    Number((v.quantita * v.prezzoUnitario).toFixed(2)),
-    v.oneriSicurezza ? 'SI' : 'NO',
+  const totaleLavori = Number(
+    vociNormalizzate.reduce((acc, r) => acc + r.importo, 0).toFixed(2)
+  );
+  const totaleSicurezza = Number(
+    vociNormalizzate
+      .filter((r) => r.sicurezza === 'SI')
+      .reduce((acc, r) => acc + r.importo, 0)
+      .toFixed(2)
+  );
+  const totaleComplessivo = Number((totaleLavori + totaleSicurezza).toFixed(2));
+
+  const righeFoglio = [
+    {
+      Codice: 'COMMESSA',
+      Categoria_WBS: codiceCommessa,
+      Descrizione: `${commessa.titolo || ''} - ${commessa.indirizzo || ''}`.trim(),
+      UM: '',
+      Quantita: '',
+      Prezzo_Unitario: '',
+      Importo: '',
+      Sicurezza: '',
+    },
+    {
+      Codice: '',
+      Categoria_WBS: '',
+      Descrizione: '',
+      UM: '',
+      Quantita: '',
+      Prezzo_Unitario: '',
+      Importo: '',
+      Sicurezza: '',
+    },
+    ...vociNormalizzate.map((v) => ({
+      Codice: v.codice,
+      Categoria_WBS: v.categoriaWbs,
+      Descrizione: v.descrizione,
+      UM: v.um,
+      Quantita: v.quantita,
+      Prezzo_Unitario: v.prezzoUnitario,
+      Importo: v.importo,
+      Sicurezza: v.sicurezza,
+    })),
+    {
+      Codice: '',
+      Categoria_WBS: '',
+      Descrizione: '',
+      UM: '',
+      Quantita: '',
+      Prezzo_Unitario: '',
+      Importo: '',
+      Sicurezza: '',
+    },
+    {
+      Codice: 'TOTALE',
+      Categoria_WBS: 'Computo Metrico',
+      Descrizione: 'Totale voci computo',
+      UM: 'EUR',
+      Quantita: '',
+      Prezzo_Unitario: '',
+      Importo: totaleLavori,
+      Sicurezza: '',
+    },
+    {
+      Codice: 'SICUREZZA',
+      Categoria_WBS: 'Oneri Sicurezza (SI)',
+      Descrizione: 'Subtotale voci marcate SI',
+      UM: 'EUR',
+      Quantita: '',
+      Prezzo_Unitario: '',
+      Importo: totaleSicurezza,
+      Sicurezza: 'SI',
+    },
+    {
+      Codice: 'COMPLESSIVO',
+      Categoria_WBS: 'Totale Complessivo',
+      Descrizione: 'Computo + Sicurezza',
+      UM: 'EUR',
+      Quantita: '',
+      Prezzo_Unitario: '',
+      Importo: totaleComplessivo,
+      Sicurezza: '',
+    },
   ];
 
-  // Foglio 1: Computo Metrico
-  const computoRows = [
-    [`COMMESSA ${commessa.codice} — ${commessa.titolo}`],
-    [`${commessa.indirizzo} — ${commessa.municipio}, Roma`],
-    [`Fg. ${commessa.foglio} / Part. ${commessa.particella} / Sub. ${commessa.subalterno} — Cat. ${commessa.categoriaCatastale}`],
-    [],
-    header,
-    ...lavori.map(riga),
-    [],
-    ['TOTALE LAVORI (SOGGETTO A RIBASSO D\'ASTA)', '', '', '', '', '', Number(totLavori.toFixed(2)), ''],
-    ...sicurezza.map(riga),
-    ['TOTALE ONERI SICUREZZA (NON SOGGETTI A RIBASSO)', '', '', '', '', '', Number(totSicurezza.toFixed(2)), 'SI'],
-    ['TOTALE GENERALE COMMESSA (€)', '', '', '', '', '', Number((totLavori + totSicurezza).toFixed(2)), ''],
+  const foglio = XLSX.utils.json_to_sheet(righeFoglio);
+  foglio['!cols'] = [
+    { wch: 18 },
+    { wch: 24 },
+    { wch: 52 },
+    { wch: 8 },
+    { wch: 12 },
+    { wch: 16 },
+    { wch: 16 },
+    { wch: 12 },
   ];
-  const wsComputo = XLSX.utils.aoa_to_sheet(computoRows);
-  wsComputo['!cols'] = [{ wch: 20 }, { wch: 16 }, { wch: 70 }, { wch: 6 }, { wch: 10 }, { wch: 16 }, { wch: 14 }, { wch: 14 }];
 
-  // Foglio 2: Quadro Economico
-  const quadroRows = [
-    ['QUADRO ECONOMICO — ' + commessa.codice],
-    [],
-    ['Voce', 'Importo (€)'],
-    ['Totale Lavori (soggetto a ribasso d\'asta)', Number(totLavori.toFixed(2))],
-    ['Totale Oneri della Sicurezza (non soggetti a ribasso)', Number(totSicurezza.toFixed(2))],
-    ['TOTALE GENERALE COMMESSA', Number((totLavori + totSicurezza).toFixed(2))],
-    [],
-    ['Ribasso d\'asta ipotizzato', ''],
-    ['Importo offerta (es. -15%)', Number((totLavori * 0.85).toFixed(2))],
-  ];
-  const wsQuadro = XLSX.utils.aoa_to_sheet(quadroRows);
-  wsQuadro['!cols'] = [{ wch: 50 }, { wch: 16 }];
+  const cartella = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(cartella, foglio, 'Computo Metrico');
 
-  // Foglio 3: Abachi
-  const abachiRows: (string | number)[][] = [
-    ['ABACO INFISSI'],
-    ['Locale', 'Tipo', 'Dimensioni', 'Quantità', 'Prezzo Unitario (€)', 'Importo (€)'],
-    ...infissi.map((i) => [i.locale, i.tipo, i.dimensioni, i.quantita, i.prezzoUnitario, Number((i.quantita * i.prezzoUnitario).toFixed(2))]),
-    [],
-    ['ABACO SANITARI'],
-    ['Ambiente', 'Apparecchio', 'Quantità', 'Prezzo Unitario (€)', 'Importo (€)'],
-    ...sanitari.map((s) => [s.ambiente, s.apparecchio, s.quantita, s.prezzoUnitario, Number((s.quantita * s.prezzoUnitario).toFixed(2))]),
-    [],
-    ['AUDIT VANI (RAI)'],
-    ['Vano', 'Destinazione', 'Sup. mq', 'Finestrata mq', 'H media m', 'RAI', 'Esito'],
-    ...vani.map((v) => {
-      const rai = v.superficie > 0 ? v.superfFinestrata / v.superficie : 0;
-      return [v.nome, v.destinazione, v.superficie, v.superfFinestrata, v.altezzaMedia, Number(rai.toFixed(3)), rai >= 0.125 ? 'CONFORME' : 'NON CONFORME'];
-    }),
-  ];
-  const wsAbachi = XLSX.utils.aoa_to_sheet(abachiRows);
-  wsAbachi['!cols'] = [{ wch: 22 }, { wch: 30 }, { wch: 12 }, { wch: 14 }, { wch: 12 }, { wch: 10 }, { wch: 14 }];
+  const nomeFilePulito = (codiceCommessa || commessa.titolo || 'computo_metrico')
+    .replace(/[^a-zA-Z0-9_-]+/g, '_')
+    .replace(/^_+|_+$/g, '');
 
-  const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, wsComputo, 'Computo_Metrico');
-  XLSX.utils.book_append_sheet(wb, wsQuadro, 'Quadro_Economico');
-  XLSX.utils.book_append_sheet(wb, wsAbachi, 'Abachi');
-  XLSX.writeFile(wb, `Computo_${commessa.codice}.xlsx`);
+  XLSX.writeFile(cartella, `${nomeFilePulito || 'computo_metrico'}.xlsx`);
 }
-
-export { eur };

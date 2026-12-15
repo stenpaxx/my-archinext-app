@@ -3,13 +3,14 @@ import { Menu, Save, LogIn, LogOut, Check } from 'lucide-react';
 import { Sidebar, type SectionId } from '@/components/Sidebar';
 import { CockpitPanel } from '@/components/CockpitPanel';
 import { AuthModal } from '@/components/AuthModal';
+import { GlobalTooltip } from '@/components/GlobalTooltip';
 import { DueDiligence } from '@/modules/DueDiligence';
 import { Impianti } from '@/modules/Impianti';
 import { Cronoprogramma } from '@/modules/Cronoprogramma';
 import { Bozze } from '@/modules/Bozze';
 import { CassettoDocumentale } from '@/modules/CassettoDocumentale';
 import { GeneratoreLisp } from '@/modules/GeneratoreLisp';
-import { useAttiva, useStore } from '@/lib/store';
+import { useAttiva, useStore, EMPTY_STEPS } from '@/lib/store';
 import { getSupabase } from '@/lib/supabase';
 import {
   caricaDaSupabase,
@@ -63,9 +64,20 @@ const ComputoModule = resolveModule(
   'Computo Metrico'
 );
 
+const STEP_NUMBERS_BY_SECTION: Partial<Record<SectionId, number>> = {
+  'due-diligence': 1,
+  'audit-rai': 2,
+  abachi: 3,
+  computo: 4,
+  cronoprogramma: 5,
+  bozze: 6,
+};
+
 export function App() {
-  const { commessa } = useAttiva();
-  const attivaId = useStore((s) => s.attivaId);
+  const attivaHook = (useAttiva?.() ?? {}) as { commessa?: any; commessaAttiva?: any };
+  const commessa = attivaHook.commessa ?? attivaHook.commessaAttiva ?? null;
+  const attivaId = useStore((s: any) => s?.attivaId ?? s?.commessaAttivaId ?? null);
+
   const [activeSection, setActiveSection] = useState<SectionId>('due-diligence');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [desktopCollapsed, setDesktopCollapsed] = useState(false);
@@ -77,20 +89,31 @@ export function App() {
 
   const caricaDatiCloud = async () => {
     try {
-      const cloudData = await caricaDaSupabase();
-      if (cloudData && cloudData.commesse.length > 0) {
-        useStore.setState((prev) => ({
-          commesse: cloudData.commesse,
-          attivaId: cloudData.commesse.some((c) => c.id === prev.attivaId)
-            ? prev.attivaId
-            : cloudData.commesse[0].id,
-          vani: { ...prev.vani, ...cloudData.vani },
-          voci: { ...prev.voci, ...cloudData.voci },
-          steps: {
-            ...prev.steps,
-            ...((cloudData as { steps?: Record<string, boolean[]> }).steps ?? {}),
-          },
-        }));
+      const res = await caricaDaSupabase?.();
+      const lista = Array.isArray(res)
+        ? res
+        : Array.isArray((res as { commesse?: unknown[] } | null)?.commesse)
+          ? ((res as { commesse: any[] }).commesse)
+          : [];
+
+      if (lista.length > 0) {
+        useStore.setState((prev: any) => {
+          const prevId = prev?.attivaId ?? prev?.commessaAttivaId;
+          const nextId = lista.some((c: any) => c.id === prevId) ? prevId : lista[0].id;
+          const nextAttiva = lista.find((c: any) => c.id === nextId) ?? lista[0];
+          const prevSteps = prev?.steps?.[nextId];
+          return {
+            ...prev,
+            commesse: lista,
+            commessaAttiva: nextAttiva,
+            attivaId: nextId,
+            commessaAttivaId: nextId,
+            steps: {
+              ...(prev?.steps ?? {}),
+              [nextId]: Array.isArray(prevSteps) ? prevSteps : [...EMPTY_STEPS],
+            },
+          };
+        });
       }
     } catch {
       // mantiene i dati locali se offline
@@ -108,7 +131,7 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    const sb = getSupabase();
+    const sb = getSupabase?.();
     if (!sb) return;
 
     void sb.auth.getSession().then(({ data }) => {
@@ -136,7 +159,7 @@ export function App() {
 
   const handleAuthButtonClick = async () => {
     if (userEmail) {
-      const sb = getSupabase();
+      const sb = getSupabase?.();
       if (sb) {
         try {
           await sb.auth.signOut();
@@ -153,26 +176,30 @@ export function App() {
 
   const handleSave = async () => {
     setSyncError(null);
-    const snapshot = useStore.getState();
+    const snapshot = (useStore.getState?.() ?? {}) as any;
     try {
       localStorage.setItem('my-archinext-manual-save', JSON.stringify(snapshot));
     } catch {
       // ignora errori storage
     }
 
+    const listaCommesse = Array.isArray(snapshot.commesse) ? snapshot.commesse : [];
+    const currentId = snapshot.attivaId ?? snapshot.commessaAttivaId ?? commessa?.id;
     const commessaCorrente =
-      snapshot.commesse.find((c) => c.id === snapshot.attivaId) ?? snapshot.commesse[0];
+      listaCommesse.find((c: any) => c.id === currentId) ?? listaCommesse[0] ?? commessa;
 
-    if (userEmail && commessaCorrente) {
+    if (userEmail && commessaCorrente && typeof sincronizzaCommessaSuSupabase === 'function') {
       try {
-        await sincronizzaCommessaSuSupabase(
+        const ok = await sincronizzaCommessaSuSupabase(
           commessaCorrente,
           snapshot.vani?.[commessaCorrente.id] ?? [],
           snapshot.voci?.[commessaCorrente.id] ?? []
         );
+        if (!ok) {
+          setSyncError('Sincronizzazione Cloud non completata; dati salvati in locale.');
+        }
       } catch (err: unknown) {
         setSyncError(err instanceof Error ? err.message : 'Errore sync Cloud');
-        return;
       }
     }
 
@@ -180,8 +207,15 @@ export function App() {
     window.setTimeout(() => setSavedFeedback(false), 1800);
   };
 
+  const handleSelectSection = (section: SectionId) => {
+    setActiveSection(section);
+    setMobileMenuOpen(false);
+  };
+
+  const activeStepNumber = STEP_NUMBERS_BY_SECTION[activeSection] ?? null;
+
   const renderSection = () => {
-    const sectionKey = `${attivaId ?? 'default'}-${activeSection}`;
+    const sectionKey = `${commessa?.id ?? attivaId ?? 'default'}-${activeSection}`;
     switch (activeSection) {
       case 'due-diligence':
         return <DueDiligence key={sectionKey} />;
@@ -212,9 +246,11 @@ export function App() {
 
   return (
     <div className="min-h-screen lg:h-screen lg:overflow-hidden bg-zinc-100 text-zinc-950 flex flex-col lg:flex-row">
+      <GlobalTooltip />
+
       <Sidebar
         activeSection={activeSection}
-        onSelectSection={setActiveSection}
+        onSelectSection={handleSelectSection}
         mobileOpen={mobileMenuOpen}
         onCloseMobile={() => setMobileMenuOpen(false)}
         desktopCollapsed={desktopCollapsed}
@@ -228,6 +264,7 @@ export function App() {
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen(true)}
+                title="Apri il menu di navigazione della commessa"
                 aria-label="Apri menu"
                 className="lg:hidden inline-flex items-center gap-1.5 rounded-lg bg-white px-2.5 py-1.5 text-[11px] font-mono font-bold text-zinc-950 hover:bg-zinc-200 transition-colors shrink-0"
               >
@@ -240,6 +277,7 @@ export function App() {
               <button
                 type="button"
                 onClick={() => setDesktopCollapsed(false)}
+                title="Espandi la barra laterale con gli step della commessa"
                 aria-label="Apri menu laterale"
                 className="hidden lg:inline-flex items-center gap-1.5 rounded-lg bg-zinc-950 px-3 py-1.5 text-xs font-mono font-bold text-white hover:bg-zinc-800 transition-colors shrink-0"
               >
@@ -250,8 +288,13 @@ export function App() {
 
             <div className="min-w-0 flex-1 truncate text-xs font-mono">
               <span className="font-bold">
-                {commessa ? `${commessa.codice} — ${commessa.titolo}` : 'MY ARCHINEXT'}
+                {commessa
+                  ? `${commessa.codice ?? commessa.codiceCommessa ?? ''} — ${commessa.titolo ?? ''}`
+                  : 'MY ARCHINEXT'}
               </span>
+              {activeStepNumber !== null && (
+                <span className="hidden sm:inline text-zinc-500"> · Step {activeStepNumber}/6</span>
+              )}
               {metaLocalizzazione && (
                 <span className="hidden md:inline text-zinc-500"> · {metaLocalizzazione}</span>
               )}
@@ -270,8 +313,8 @@ export function App() {
               onClick={() => void handleSave()}
               title={
                 userEmail
-                  ? 'Salva in locale e sincronizza su Supabase Cloud'
-                  : 'Salva in locale (fai Login per sincronizzare su Cloud)'
+                  ? 'Salva i dati della commessa in locale e sincronizza su Supabase Cloud'
+                  : 'Salva i dati della commessa nel browser (accedi con Login per il backup Cloud)'
               }
               className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-[11px] font-mono font-bold text-white hover:bg-emerald-500 transition-colors shrink-0"
             >
@@ -282,7 +325,11 @@ export function App() {
             <button
               type="button"
               onClick={() => void handleAuthButtonClick()}
-              title={userEmail ? `Esci da ${userEmail}` : 'Accedi al Cloud'}
+              title={
+                userEmail
+                  ? `Disconnetti l'account ${userEmail}`
+                  : 'Accedi con il tuo account per sincronizzare le commesse sul Cloud'
+              }
               className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-600 lg:border-zinc-300 bg-zinc-900 lg:bg-white px-2.5 py-1.5 text-[11px] font-mono font-bold text-white lg:text-zinc-900 hover:bg-zinc-800 lg:hover:bg-zinc-200 transition-colors shrink-0"
             >
               {userEmail ? <LogOut size={13} /> : <LogIn size={13} />}
@@ -298,6 +345,7 @@ export function App() {
               <button
                 type="button"
                 onClick={() => setSyncError(null)}
+                title="Chiudi questo avviso"
                 className="font-mono underline ml-3"
               >
                 Chiudi
@@ -311,7 +359,7 @@ export function App() {
           <aside className="xl:col-span-4 min-w-0">
             <CockpitPanel
               activeSection={activeSection}
-              onSelectSection={setActiveSection}
+              onSelectSection={handleSelectSection}
             />
           </aside>
         </div>
@@ -321,7 +369,7 @@ export function App() {
         open={authModalOpen}
         onClose={() => setAuthModalOpen(false)}
         onSuccess={() => {
-          const sb = getSupabase();
+          const sb = getSupabase?.();
           if (sb) {
             void sb.auth.getSession().then(({ data }) => {
               const mail = data.session?.user?.email ?? null;
