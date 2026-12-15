@@ -1,5 +1,113 @@
+================================================================================
+FILE: eslint.config.js
+================================================================================
+import js from '@eslint/js';
+import globals from 'globals';
+import reactHooks from 'eslint-plugin-react-hooks';
+import reactRefresh from 'eslint-plugin-react-refresh';
+import tseslint from 'typescript-eslint';
 
-=== src/App.tsx ===
+export default tseslint.config(
+  { ignores: ['dist'] },
+  {
+    extends: [js.configs.recommended, ...tseslint.configs.recommended],
+    files: ['**/*.{ts,tsx}'],
+    languageOptions: {
+      ecmaVersion: 2020,
+      globals: globals.browser,
+    },
+    plugins: {
+      'react-hooks': reactHooks,
+      'react-refresh': reactRefresh,
+    },
+    rules: {
+      ...reactHooks.configs.recommended.rules,
+      'react-refresh/only-export-components': [
+        'warn',
+        { allowConstantExport: true },
+      ],
+    },
+  }
+);
+
+
+================================================================================
+FILE: index.html
+================================================================================
+<!doctype html>
+<html lang="it">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/vite.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>My Archinext — Assistente Tecnico Generativo</title>
+    <meta property="og:image" content="https://bolt.new/static/og_default.png" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:image" content="https://bolt.new/static/og_default.png" />
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
+
+
+================================================================================
+FILE: package.json
+================================================================================
+{
+  "name": "vite-react-typescript-starter",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "lint": "eslint .",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit -p tsconfig.app.json"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.57.4",
+    "lucide-react": "^0.446.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "xlsx": "^0.18.5",
+    "zustand": "^5.1.0"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.9.1",
+    "@types/react": "^18.3.5",
+    "@types/react-dom": "^18.3.0",
+    "@vitejs/plugin-react": "^5.1.1",
+    "autoprefixer": "^10.4.18",
+    "eslint": "^9.9.1",
+    "eslint-plugin-react-hooks": "^5.1.0-rc.0",
+    "eslint-plugin-react-refresh": "^0.4.11",
+    "globals": "^15.9.0",
+    "postcss": "^8.4.35",
+    "tailwindcss": "^3.4.1",
+    "typescript": "^5.5.3",
+    "typescript-eslint": "^8.3.0",
+    "vite": "^7.3.7"
+  }
+}
+
+
+================================================================================
+FILE: postcss.config.js
+================================================================================
+export default {
+  plugins: {
+    tailwindcss: {},
+    autoprefixer: {},
+  },
+};
+
+
+================================================================================
+FILE: src/App.tsx
+================================================================================
 import { useEffect, useState, type ComponentType } from 'react';
 import { Menu, Save, LogIn, LogOut, Check } from 'lucide-react';
 import { Sidebar, type SectionId } from '@/components/Sidebar';
@@ -387,7 +495,9 @@ export function App() {
 
 export default App;
 
-=== src/components/AuthModal.tsx ===
+================================================================================
+FILE: src/components/AuthModal.tsx
+================================================================================
 import { useState } from 'react';
 import { Lock, Mail, Loader2, AlertCircle, CheckCircle2, X } from 'lucide-react';
 import { getSupabase } from '@/lib/supabase';
@@ -580,7 +690,9 @@ export function AuthModal({ open, onClose, onSuccess }: Props) {
   );
 }
 
-=== src/components/CatalogoAdminModal.tsx ===
+================================================================================
+FILE: src/components/CatalogoAdminModal.tsx
+================================================================================
 import { useEffect, useState } from 'react';
 import { BookOpen, Upload, CheckCircle2, AlertCircle, Loader2, X } from 'lucide-react';
 import { getSupabase } from '@/lib/supabase';
@@ -848,7 +960,9 @@ export function CatalogoAdminModal({ open, onClose, onUpdated }: Props) {
   );
 }
 
-=== src/components/CockpitPanel.tsx ===
+================================================================================
+FILE: src/components/CockpitPanel.tsx
+================================================================================
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
   Calculator,
@@ -878,6 +992,8 @@ const STEP_LABELS = [
   '5. Cronoprogramma',
   '6. Relazione SUET',
 ] as const;
+
+const EMPTY_ARRAY: any[] = [];
 
 const NUMERO_VANI_STIMA_PREDEFINITO = 7;
 const SUPERFICIE_MQ_STIMA_PREDEFINITA = 72.8;
@@ -919,7 +1035,7 @@ const extractVociArray = (raw: unknown): any[] => {
       if (Array.isArray(obj[key])) return obj[key] as any[];
     }
   }
-  return [];
+  return EMPTY_ARRAY;
 };
 
 const getVoceImporto = (v: any): number => {
@@ -954,40 +1070,37 @@ const isVoceSicurezza = (v: any): boolean => {
 };
 
 export function CockpitPanel({ activeSection, onSelectSection }: CockpitPanelProps) {
-  const attivaHook = (useAttiva?.() ?? {}) as { commessa?: any; commessaAttiva?: any };
-  const commessa = attivaHook.commessa ?? attivaHook.commessaAttiva ?? null;
+  const attivaRaw = useAttiva?.();
+  const commessa = useMemo(() => {
+    if (!attivaRaw || typeof attivaRaw !== 'object') return null;
+    const obj = attivaRaw as { commessa?: any; commessaAttiva?: any; id?: string };
+    if (obj.commessa) return obj.commessa;
+    if (obj.commessaAttiva) return obj.commessaAttiva;
+    if (obj.id) return obj;
+    return null;
+  }, [attivaRaw]);
 
-  const vaniRaw = useStore((s: any) => {
-    if (!commessa) return [];
-    const perCommessa = s?.vani?.[commessa.id];
-    if (Array.isArray(perCommessa) && perCommessa.length > 0) return perCommessa;
-    if (Array.isArray(commessa?.vani) && commessa.vani.length > 0) return commessa.vani;
-    return Array.isArray(perCommessa) ? perCommessa : [];
-  });
+  const commessaId = commessa?.id ?? '';
 
-  const vociRaw = useStore((s: any) => {
-    if (!commessa) return [];
-    const sources = [
-      s?.voci?.[commessa.id],
-      s?.vociComputo?.[commessa.id],
-      s?.computo?.[commessa.id],
-      commessa?.vociComputo,
-      commessa?.voci,
-    ];
-    for (const src of sources) {
-      const arr = extractVociArray(src);
-      if (arr.length > 0) return arr;
-    }
-    return [];
-  });
-
+  // Selettori Zustand puri con riferimenti stabili (niente array/oggetti nuovi inline)
+  const vaniPerCommessa = useStore((s: any) =>
+    commessaId ? s?.vani?.[commessaId] : undefined
+  );
+  const vociPerCommessa = useStore((s: any) =>
+    commessaId ? s?.voci?.[commessaId] : undefined
+  );
+  const vociComputoPerCommessa = useStore((s: any) =>
+    commessaId ? s?.vociComputo?.[commessaId] : undefined
+  );
+  const computoPerCommessa = useStore((s: any) =>
+    commessaId ? s?.computo?.[commessaId] : undefined
+  );
   const rawSteps = useStore((s: any) => {
-    if (!commessa) return undefined;
+    if (!commessaId) return undefined;
     return (
-      s?.steps?.[commessa.id] ??
-      s?.stepCompletati?.[commessa.id] ??
-      s?.statoStep?.[commessa.id] ??
-      commessa?.steps
+      s?.steps?.[commessaId] ??
+      s?.stepCompletati?.[commessaId] ??
+      s?.statoStep?.[commessaId]
     );
   });
 
@@ -1019,8 +1132,32 @@ export function CockpitPanel({ activeSection, onSelectSection }: CockpitPanelPro
     setEditingDD(false);
   }, [commessa?.id]);
 
-  const vaniList = Array.isArray(vaniRaw) ? vaniRaw : [];
-  const vociList = Array.isArray(vociRaw) ? vociRaw : [];
+  const vaniList = useMemo(() => {
+    if (Array.isArray(vaniPerCommessa) && vaniPerCommessa.length > 0) return vaniPerCommessa;
+    if (Array.isArray(commessa?.vani) && commessa.vani.length > 0) return commessa.vani;
+    return EMPTY_ARRAY;
+  }, [vaniPerCommessa, commessa?.vani]);
+
+  const vociList = useMemo(() => {
+    const sources = [
+      vociPerCommessa,
+      vociComputoPerCommessa,
+      computoPerCommessa,
+      commessa?.vociComputo,
+      commessa?.voci,
+    ];
+    for (const src of sources) {
+      const arr = extractVociArray(src);
+      if (arr.length > 0) return arr;
+    }
+    return EMPTY_ARRAY;
+  }, [
+    vociPerCommessa,
+    vociComputoPerCommessa,
+    computoPerCommessa,
+    commessa?.vociComputo,
+    commessa?.voci,
+  ]);
 
   const mqCalcolatiDaVani = useMemo(
     () =>
@@ -1071,9 +1208,11 @@ export function CockpitPanel({ activeSection, onSelectSection }: CockpitPanelPro
     };
   }, [vociList]);
 
+  const effectiveSteps = rawSteps ?? commessa?.steps;
+
   const stepsStatus = useMemo(
-    () => Array.from({ length: 6 }, (_, idx) => Boolean(rawSteps?.[idx])),
-    [rawSteps]
+    () => Array.from({ length: 6 }, (_, idx) => Boolean(effectiveSteps?.[idx])),
+    [effectiveSteps]
   );
 
   if (!commessa) {
@@ -1355,7 +1494,7 @@ export function CockpitPanel({ activeSection, onSelectSection }: CockpitPanelPro
         <div className="pt-1">
           <button
             type="button"
-            onClick={() => goTo('bozze')}
+            onClick={() => goTo('bozze' as SectionId)}
             title="Apri la Relazione SUET per preparare e verificare la bozza di asseverazione"
             className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 px-3.5 py-2.5 text-xs font-semibold text-white transition-colors"
           >
@@ -1542,7 +1681,9 @@ export function CockpitPanel({ activeSection, onSelectSection }: CockpitPanelPro
   );
 }
 
-=== src/components/CopyButton.tsx ===
+================================================================================
+FILE: src/components/CopyButton.tsx
+================================================================================
 import { useEffect, useState, useRef } from 'react';
 
 export function CopyButton({ text, label = 'Copia' }: { text: string; label?: string }) {
@@ -1581,7 +1722,9 @@ export function CopyButton({ text, label = 'Copia' }: { text: string; label?: st
 }
 
 
-=== src/components/GlobalTooltip.tsx ===
+================================================================================
+FILE: src/components/GlobalTooltip.tsx
+================================================================================
 import { useEffect, useState } from 'react';
 
 interface TooltipState {
@@ -1747,7 +1890,9 @@ export function GlobalTooltip() {
   );
 }
 
-=== src/components/LegalModal.tsx ===
+================================================================================
+FILE: src/components/LegalModal.tsx
+================================================================================
 import { useState } from 'react';
 import { ShieldCheck, Scale, Bot, X, Download, Trash2, CheckCircle2 } from 'lucide-react';
 import { useStore } from '@/lib/store';
@@ -1930,7 +2075,9 @@ export function LegalModal({ open, initialTab = 'privacy', onClose, userEmail }:
   );
 }
 
-=== src/components/LoginModal.tsx ===
+================================================================================
+FILE: src/components/LoginModal.tsx
+================================================================================
 import { useState } from 'react';
 import { X, Lock, Mail, LogIn } from 'lucide-react';
 import { getSupabase } from '@/lib/supabase';
@@ -2067,7 +2214,9 @@ export function LoginModal({ open, onClose, onSuccessLocal }: LoginModalProps) {
   );
 }
 
-=== src/components/Sidebar.tsx ===
+================================================================================
+FILE: src/components/Sidebar.tsx
+================================================================================
 import { useEffect, useMemo, useState } from 'react';
 import {
   Building2,
@@ -2557,7 +2706,9 @@ export function Sidebar({
   );
 }
 
-=== src/data/prezzarioLazio.ts ===
+================================================================================
+FILE: src/data/prezzarioLazio.ts
+================================================================================
 export interface VocePrezzarioLazio {
   codice: string;
   codicePrezzario: string;
@@ -2642,13 +2793,17 @@ export const prezzarioLazio: VocePrezzarioLazio[] = [
 export const PREZZARIO_LAZIO = prezzarioLazio;
 export default prezzarioLazio;
 
-=== src/index.css ===
+================================================================================
+FILE: src/index.css
+================================================================================
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
 
-=== src/lib/cataloghiService.ts ===
+================================================================================
+FILE: src/lib/cataloghiService.ts
+================================================================================
 import { getSupabase } from './supabase';
 
 export interface VoceRegolamentoEdilizio {
@@ -2718,7 +2873,9 @@ export async function fetchCataloghiNormativi() {
   };
 }
 
-=== src/lib/economia.ts ===
+================================================================================
+FILE: src/lib/economia.ts
+================================================================================
 import type { Vano, VoceComputo } from './types';
 
 export interface RiepilogoEconomico {
@@ -2790,7 +2947,9 @@ export function calcolaRiepilogoEconomico(
   };
 }
 
-=== src/lib/excel.ts ===
+================================================================================
+FILE: src/lib/excel.ts
+================================================================================
 import * as XLSX from 'xlsx';
 import { normalizzaVoceComputo, type Commessa, type VoceComputo } from './normalizers';
 import { useAppStore } from './store';
@@ -2935,7 +3094,9 @@ export function esportaComputoExcel(commessa: Commessa, vociOverride?: VoceCompu
   XLSX.writeFile(cartella, `${nomeFilePulito || 'computo_metrico'}.xlsx`);
 }
 
-=== src/lib/geocoding.ts ===
+================================================================================
+FILE: src/lib/geocoding.ts
+================================================================================
 export interface RisultatoIndirizzo {
     label: string;
     lat: number | null;
@@ -3014,7 +3175,9 @@ export interface RisultatoIndirizzo {
   
   export default cercaIndirizziRoma;
 
-=== src/lib/normalizers.ts ===
+================================================================================
+FILE: src/lib/normalizers.ts
+================================================================================
 export interface VoceComputo {
   id: string;
   codice: string;
@@ -3204,7 +3367,10 @@ export function deserializzaVincoliEDettagli(rawNote: unknown): {
   return { vincoloSoprintendenza: false };
 }
 
-=== src/lib/store.ts ===
+================================================================================
+FILE: src/lib/store.ts
+================================================================================
+import { useMemo } from 'react';
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import {
@@ -3277,7 +3443,10 @@ function normalizzaSteps(raw: unknown): StepList {
   return Array.from({ length: 6 }, (_, idx) => Boolean(arr[idx] ?? false));
 }
 
-function normalizzaCommessa(raw: Partial<Commessa> & Record<string, unknown>, idx = 0): Commessa {
+function normalizzaCommessa(
+  raw: Partial<Commessa> & Record<string, unknown>,
+  idx = 0
+): Commessa {
   const id = String(raw.id || `commessa-${Date.now()}-${idx}`);
   const codiceCommessa = String(
     raw.codiceCommessa ||
@@ -3308,10 +3477,10 @@ export const useAppStore = create<AppState>()(
         [commessaIniziale.id]: [...EMPTY_STEPS],
       },
       vani: {
-        [commessaIniziale.id]: [],
+        [commessaIniziale.id]: EMPTY_VANI,
       },
       voci: {
-        [commessaIniziale.id]: [],
+        [commessaIniziale.id]: EMPTY_VOCI,
       },
       isSyncing: false,
 
@@ -3324,7 +3493,10 @@ export const useAppStore = create<AppState>()(
             commessaAttiva: trovata,
             attivaId: trovata ? trovata.id : '',
             steps: trovata
-              ? { ...state.steps, [trovata.id]: normalizzaSteps(state.steps?.[trovata.id]) }
+              ? {
+                  ...state.steps,
+                  [trovata.id]: normalizzaSteps(state.steps?.[trovata.id]),
+                }
               : state.steps,
           };
         }),
@@ -3345,11 +3517,11 @@ export const useAppStore = create<AppState>()(
             },
             vani: {
               ...state.vani,
-              [creata.id]: [],
+              [creata.id]: EMPTY_VANI,
             },
             voci: {
               ...state.voci,
-              [creata.id]: [],
+              [creata.id]: EMPTY_VOCI,
             },
           };
         }),
@@ -3591,8 +3763,8 @@ export const useAppStore = create<AppState>()(
         try {
           const ok = await sincronizzaCommessaSuSupabase(
             attiva,
-            state.vani?.[attiva.id] ?? [],
-            state.voci?.[attiva.id] ?? []
+            state.vani?.[attiva.id] ?? EMPTY_VANI,
+            state.voci?.[attiva.id] ?? EMPTY_VOCI
           );
           return Boolean(ok);
         } finally {
@@ -3618,14 +3790,29 @@ export const useAppStore = create<AppState>()(
 export const useStore = useAppStore;
 
 export function useAttiva() {
-  const commessaAttiva = useAppStore(
-    (s) => s.commessaAttiva || s.commesse.find((c) => c.id === s.attivaId) || null
-  );
+  const commessaAttiva = useAppStore((s) => s.commessaAttiva);
+  const commesse = useAppStore((s) => s.commesse);
+  const attivaId = useAppStore((s) => s.attivaId);
   const aggiornaCommessa = useAppStore((s) => s.aggiornaCommessa);
-  return { commessaAttiva, commessa: commessaAttiva, aggiornaCommessa };
+
+  const commessaRisolta = useMemo(
+    () => commessaAttiva || commesse.find((c) => c.id === attivaId) || null,
+    [commessaAttiva, commesse, attivaId]
+  );
+
+  return useMemo(
+    () => ({
+      commessaAttiva: commessaRisolta,
+      commessa: commessaRisolta,
+      aggiornaCommessa,
+    }),
+    [commessaRisolta, aggiornaCommessa]
+  );
 }
 
-=== src/lib/supabase.ts ===
+================================================================================
+FILE: src/lib/supabase.ts
+================================================================================
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 
 const FALLBACK_URL = 'https://iwranbmtvvvugnbkyage.supabase.co';
@@ -3696,7 +3883,9 @@ export const supabase: SupabaseClient =
 export const supabaseClient = supabase;
 export default supabase;
 
-=== src/lib/supabaseSync.ts ===
+================================================================================
+FILE: src/lib/supabaseSync.ts
+================================================================================
 import { supabase, isSupabaseNetworkError } from './supabase';
 import {
   normalizzaVoceComputo,
@@ -3705,6 +3894,35 @@ import {
   type Commessa,
   type VerificaRAI,
 } from './normalizers';
+
+const UUID_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+function toDeterministicUuid(rawId: string, namespace = 'archinext'): string {
+  const clean = String(rawId || '').trim();
+  if (UUID_REGEX.test(clean)) return clean.toLowerCase();
+
+  const source = `${namespace}:${clean || 'default'}`;
+  const hashes = [0x811c9dc5, 0x01000193, 0x9e3779b9, 0x85ebca6b];
+
+  for (let i = 0; i < source.length; i += 1) {
+    const code = source.charCodeAt(i);
+    for (let h = 0; h < 4; h += 1) {
+      hashes[h] ^= code + h * 17;
+      hashes[h] = Math.imul(hashes[h], 0x01000193) >>> 0;
+    }
+  }
+
+  const hex = hashes.map((n) => n.toString(16).padStart(8, '0')).join('');
+  const part1 = hex.slice(0, 8);
+  const part2 = hex.slice(8, 12);
+  const part3 = `4${hex.slice(13, 16)}`;
+  const variantNibble = ((parseInt(hex[16], 16) & 0x3) | 0x8).toString(16);
+  const part4 = `${variantNibble}${hex.slice(17, 20)}`;
+  const part5 = hex.slice(20, 32);
+
+  return `${part1}-${part2}-${part3}-${part4}-${part5}`;
+}
 
 export async function caricaDaSupabase(): Promise<Commessa[]> {
   try {
@@ -3720,7 +3938,7 @@ export async function caricaDaSupabase(): Promise<Commessa[]> {
 
     if (errCommesse || !commesseRows) {
       if (!isSupabaseNetworkError(errCommesse)) {
-        console.error('Errore caricamento commesse Supabase:', errCommesse);
+        console.warn('Caricamento commesse Supabase non disponibile:', errCommesse?.message);
       }
       return [];
     }
@@ -3737,10 +3955,10 @@ export async function caricaDaSupabase(): Promise<Commessa[]> {
     ]);
 
     if (errRaiRead && !isSupabaseNetworkError(errRaiRead)) {
-      console.error('Errore lettura verifiche RAI Supabase:', errRaiRead);
+      console.warn('Lettura verifiche RAI Supabase:', errRaiRead.message);
     }
     if (errVociRead && !isSupabaseNetworkError(errVociRead)) {
-      console.error('Errore lettura voci computo Supabase:', errVociRead);
+      console.warn('Lettura voci computo Supabase:', errVociRead.message);
     }
 
     return commesseRows.map((r: any): Commessa => {
@@ -3800,7 +4018,7 @@ export async function caricaDaSupabase(): Promise<Commessa[]> {
     });
   } catch (err) {
     if (!isSupabaseNetworkError(err)) {
-      console.error('Errore imprevisto caricamento Supabase:', err);
+      console.warn('Errore imprevisto caricamento Supabase:', err);
     }
     return [];
   }
@@ -3816,24 +4034,32 @@ export async function sincronizzaCommessaSuSupabase(
     if (authErr || !authData?.user) return false;
     const user = authData.user;
 
+    const commessaDbId = toDeterministicUuid(commessa.id, `commessa-${user.id}`);
+
+    const vincoliSerializzati = serializzaVincoliEDettagli(
+      Boolean(commessa.vincoloSoprintendenza),
+      commessa.dettagliProcedimento
+    );
+    const vincoliNoteTesto =
+      typeof vincoliSerializzati === 'string'
+        ? vincoliSerializzati
+        : JSON.stringify(vincoliSerializzati);
+
     const payloadCommessa = {
-      id: commessa.id,
+      id: commessaDbId,
       user_id: user.id,
-      codice_commessa: commessa.codiceCommessa,
-      titolo: commessa.titolo,
-      committente: commessa.committente,
-      indirizzo: commessa.indirizzo,
-      municipio: commessa.municipio,
-      foglio: commessa.foglio,
-      particella: commessa.particella,
-      subalterno: commessa.subalterno,
-      categoria_catastale: commessa.categoriaCatastale,
-      zona_ntc: commessa.zonaNTC,
-      vincoli_note: serializzaVincoliEDettagli(
-        Boolean(commessa.vincoloSoprintendenza),
-        commessa.dettagliProcedimento
-      ),
-      stato: commessa.stato,
+      codice_commessa: commessa.codiceCommessa || '',
+      titolo: commessa.titolo || 'Nuova Commessa',
+      committente: commessa.committente || '',
+      indirizzo: commessa.indirizzo || '',
+      municipio: commessa.municipio || 'Municipio I',
+      foglio: commessa.foglio || '',
+      particella: commessa.particella || '',
+      subalterno: commessa.subalterno || '',
+      categoria_catastale: commessa.categoriaCatastale || 'A/2',
+      zona_ntc: commessa.zonaNTC || 'ZONA_3',
+      vincoli_note: vincoliNoteTesto,
+      stato: commessa.stato || 'In Corso',
       updated_at: new Date().toISOString(),
     };
 
@@ -3842,10 +4068,34 @@ export async function sincronizzaCommessaSuSupabase(
       .upsert(payloadCommessa, { onConflict: 'id' });
 
     if (errUpsert) {
-      if (!isSupabaseNetworkError(errUpsert)) {
-        console.error('Errore salvataggio commessa Supabase:', errUpsert);
+      // Fallback se on_conflict=id non è supportato sullo schema tabella
+      const { data: esistente } = await supabase
+        .from('commesse')
+        .select('id')
+        .eq('id', commessaDbId)
+        .maybeSingle();
+
+      if (esistente?.id) {
+        const { id: _ignoreId, ...campiAggiornamento } = payloadCommessa;
+        const { error: errUpdate } = await supabase
+          .from('commesse')
+          .update(campiAggiornamento)
+          .eq('id', commessaDbId);
+        if (errUpdate) {
+          if (!isSupabaseNetworkError(errUpdate)) {
+            console.warn('Salvataggio Supabase saltato (modalità locale attiva):', errUpdate.message);
+          }
+          return false;
+        }
+      } else {
+        const { error: errInsert } = await supabase.from('commesse').insert(payloadCommessa);
+        if (errInsert) {
+          if (!isSupabaseNetworkError(errInsert)) {
+            console.warn('Inserimento Supabase saltato (modalità locale attiva):', errInsert.message);
+          }
+          return false;
+        }
       }
-      return false;
     }
 
     const raiFonte: VerificaRAI[] =
@@ -3853,7 +4103,7 @@ export async function sincronizzaCommessaSuSupabase(
         ? commessa.verificheRAI
         : Array.isArray(vaniOverride)
           ? vaniOverride.map((v: any, i: number) => ({
-              id: v?.id ?? `${commessa.id}-rai-${i}`,
+              id: v?.id ?? `${commessaDbId}-rai-${i}`,
               nomeVano: v?.nomeVano ?? v?.nome ?? `Vano ${i + 1}`,
               destinazione: v?.destinazione ?? 'Soggiorno',
               superficieUtile: Number(
@@ -3869,9 +4119,9 @@ export async function sincronizzaCommessaSuSupabase(
           : [];
 
     if (raiFonte.length > 0) {
-      const raiPayload = raiFonte.map((v) => ({
-        id: v.id,
-        commessa_id: commessa.id,
+      const raiPayload = raiFonte.map((v, idx) => ({
+        id: toDeterministicUuid(String(v.id || `${commessaDbId}-rai-${idx}`), 'rai'),
+        commessa_id: commessaDbId,
         nome_vano: v.nomeVano,
         destinazione: v.destinazione,
         superficie_utile: v.superficieUtile,
@@ -3886,7 +4136,7 @@ export async function sincronizzaCommessaSuSupabase(
         .upsert(raiPayload, { onConflict: 'id' });
       if (errRaiUpsert) {
         if (!isSupabaseNetworkError(errRaiUpsert)) {
-          console.error('Errore salvataggio verifiche RAI:', errRaiUpsert);
+          console.warn('Sync verifiche RAI:', errRaiUpsert.message);
         }
         return false;
       }
@@ -3895,18 +4145,18 @@ export async function sincronizzaCommessaSuSupabase(
       const { error: errRaiCleanup } = await supabase
         .from('verifiche_rai')
         .delete()
-        .eq('commessa_id', commessa.id)
+        .eq('commessa_id', commessaDbId)
         .not('id', 'in', `(${idsAttivi.map((id) => `"${id}"`).join(',')})`);
       if (errRaiCleanup && !isSupabaseNetworkError(errRaiCleanup)) {
-        console.error('Errore pulizia verifiche RAI rimosse:', errRaiCleanup);
+        console.warn('Pulizia verifiche RAI:', errRaiCleanup.message);
       }
     } else if (Array.isArray(commessa.verificheRAI)) {
       const { error: errRaiDeleteAll } = await supabase
         .from('verifiche_rai')
         .delete()
-        .eq('commessa_id', commessa.id);
+        .eq('commessa_id', commessaDbId);
       if (errRaiDeleteAll && !isSupabaseNetworkError(errRaiDeleteAll)) {
-        console.error('Errore rimozione verifiche RAI:', errRaiDeleteAll);
+        console.warn('Rimozione verifiche RAI:', errRaiDeleteAll.message);
       }
     }
 
@@ -3918,11 +4168,11 @@ export async function sincronizzaCommessaSuSupabase(
           : [];
 
     if (vociFonte.length > 0) {
-      const vociPayload = vociFonte.map((rawVoce) => {
+      const vociPayload = vociFonte.map((rawVoce, idx) => {
         const vc = normalizzaVoceComputo(rawVoce);
         return {
-          id: vc.id,
-          commessa_id: commessa.id,
+          id: toDeterministicUuid(String(vc.id || `${commessaDbId}-voce-${idx}`), 'voce'),
+          commessa_id: commessaDbId,
           codice_prezzario: vc.codicePrezzario || vc.codice,
           categoria_wbs: vc.wbs || vc.categoria,
           descrizione: vc.descrizione,
@@ -3940,7 +4190,7 @@ export async function sincronizzaCommessaSuSupabase(
         .upsert(vociPayload, { onConflict: 'id' });
       if (errVociUpsert) {
         if (!isSupabaseNetworkError(errVociUpsert)) {
-          console.error('Errore salvataggio voci computo:', errVociUpsert);
+          console.warn('Sync voci computo:', errVociUpsert.message);
         }
         return false;
       }
@@ -3949,31 +4199,33 @@ export async function sincronizzaCommessaSuSupabase(
       const { error: errVociCleanup } = await supabase
         .from('voci_computo')
         .delete()
-        .eq('commessa_id', commessa.id)
+        .eq('commessa_id', commessaDbId)
         .not('id', 'in', `(${idsVociAttive.map((id) => `"${id}"`).join(',')})`);
       if (errVociCleanup && !isSupabaseNetworkError(errVociCleanup)) {
-        console.error('Errore pulizia voci computo rimosse:', errVociCleanup);
+        console.warn('Pulizia voci computo:', errVociCleanup.message);
       }
     } else if (Array.isArray(commessa.vociComputo)) {
       const { error: errVociDeleteAll } = await supabase
         .from('voci_computo')
         .delete()
-        .eq('commessa_id', commessa.id);
+        .eq('commessa_id', commessaDbId);
       if (errVociDeleteAll && !isSupabaseNetworkError(errVociDeleteAll)) {
-        console.error('Errore rimozione voci computo:', errVociDeleteAll);
+        console.warn('Rimozione voci computo:', errVociDeleteAll.message);
       }
     }
 
     return true;
   } catch (err) {
     if (!isSupabaseNetworkError(err)) {
-      console.error('Errore imprevisto sincronizzazione Supabase:', err);
+      console.warn('Sincronizzazione Supabase non completata:', err);
     }
     return false;
   }
 }
 
-=== src/lib/types.ts ===
+================================================================================
+FILE: src/lib/types.ts
+================================================================================
 export const STEP_LABELS = [
   'Due Diligence, Catasto & PRG',
   'Audit Distributivo & RAI (DM 05/07/1975)',
@@ -4039,7 +4291,9 @@ export const SUPERFICIE_MINIMA: Record<DestinazioneVano, number> = {
 // Rapporto Aeroilluminante (RAI) minimo standard (1/8 = 0.125)
 export const RAI_MINIMO = 1 / 8;
 
-=== src/main.tsx ===
+================================================================================
+FILE: src/main.tsx
+================================================================================
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import App from './App.tsx';
@@ -4052,7 +4306,9 @@ createRoot(document.getElementById('root')!).render(
 );
 
 
-=== src/modules/Abachi.tsx ===
+================================================================================
+FILE: src/modules/Abachi.tsx
+================================================================================
 import { LayoutGrid, Plus, Trash2 } from 'lucide-react';
 import { useStore, useAttiva, EMPTY_VANI } from '@/lib/store';
 import { DESTINAZIONI_VANO } from '@/lib/types';
@@ -4293,7 +4549,9 @@ export function Abachi() {
   );
 }
 
-=== src/modules/AuditRAI.tsx ===
+================================================================================
+FILE: src/modules/AuditRAI.tsx
+================================================================================
 import { Plus, Trash2, AlertTriangle, CircleCheck, Wind, SunMedium } from 'lucide-react';
 import { useStore, useAttiva, EMPTY_VANI } from '@/lib/store';
 import { DESTINAZIONI_VANO, SUPERFICIE_MINIMA, ALTEZZA_MINIMA } from '@/lib/types';
@@ -4632,7 +4890,9 @@ export function AuditRAI() {
   );
 }
 
-=== src/modules/Bozze.tsx ===
+================================================================================
+FILE: src/modules/Bozze.tsx
+================================================================================
 import { useEffect, useMemo, useState } from 'react';
 import { FileCheck2, Copy, Check, Download, RotateCcw } from 'lucide-react';
 import { useStore, useAttiva, EMPTY_VANI, EMPTY_VOCI } from '@/lib/store';
@@ -5168,7 +5428,9 @@ ${tecnicoNome.trim() || 'Tecnico abilitato'}
   );
 }
 
-=== src/modules/CassettoDocumentale.tsx ===
+================================================================================
+FILE: src/modules/CassettoDocumentale.tsx
+================================================================================
 import { useEffect, useRef, useState } from 'react';
 import {
   FolderArchive,
@@ -6100,7 +6362,9 @@ export function CassettoDocumentale() {
   );
 }
 
-=== src/modules/Computo.tsx ===
+================================================================================
+FILE: src/modules/Computo.tsx
+================================================================================
 import { useMemo, useState } from 'react';
 import {
   Calculator,
@@ -6745,7 +7009,9 @@ export function Computo() {
   );
 }
 
-=== src/modules/Cronoprogramma.tsx ===
+================================================================================
+FILE: src/modules/Cronoprogramma.tsx
+================================================================================
 import { useEffect, useMemo, useState } from 'react';
 import {
   CalendarRange,
@@ -7169,8 +7435,10 @@ export function Cronoprogramma() {
   );
 }
 
-=== src/modules/DueDiligence.tsx ===
-import { useEffect, useState } from 'react';
+================================================================================
+FILE: src/modules/DueDiligence.tsx
+================================================================================
+import { useEffect, useState, type FormEvent } from 'react';
 import {
   FileCheck2,
   Building2,
@@ -7179,6 +7447,12 @@ import {
   CheckCircle2,
   Save,
   RotateCcw,
+  RefreshCw,
+  Plus,
+  Minus,
+  ExternalLink,
+  Search,
+  Sparkles,
 } from 'lucide-react';
 import { useAttiva, useStore } from '@/lib/store';
 
@@ -7189,7 +7463,7 @@ const TESSUTI_PRG_ROMA = [
   'T4 — Città da ristrutturare',
   'LP — Città della trasformazione / Ambiti di pianificazione',
   'Sistema insediativo storico / Centro Storico (Municipio I)',
-];
+] as const;
 
 const TITOLI_ABILITATIVI_ROMA = [
   'CILA (Comunicazione Inizio Lavori Asseverata — art. 6-bis DPR 380/01)',
@@ -7197,14 +7471,260 @@ const TITOLI_ABILITATIVI_ROMA = [
   'SCIA Alternativa al Permesso di Costruire',
   'Edilizia Libera (art. 6 DPR 380/01)',
   'Permesso di Costruire',
-];
+] as const;
 
 const VINCOLI_PRINCIPALI = [
   'Nessun vincolo rilevato',
   'Soprintendenza Archeologia, Belle Arti e Paesaggio (D.Lgs. 42/2004)',
   'Vincolo Paesaggistico / PTPR Lazio',
   'Fascia di rispetto / Vincolo idrogeologico o ferroviario',
+] as const;
+
+interface AddressDetails {
+  road?: string;
+  suburb?: string;
+  neighbourhood?: string;
+  quarter?: string;
+  city_district?: string;
+  borough?: string;
+  city?: string;
+  town?: string;
+  postcode?: string;
+}
+
+interface SuggerimentoIndirizzo {
+  place_id: number | string;
+  display_name: string;
+  lat: string;
+  lon: string;
+  address?: AddressDetails;
+}
+
+interface EsitoPrgLocalizzazione {
+  tessuto: string;
+  vincoloSuggerito?: string;
+  riferimentoNorma: string;
+}
+
+const ROMA_COORDS: [number, number] = [41.8986, 12.4768];
+const FORMAPS_URL = 'https://formaps.it';
+
+const ZONE_CENTRO_STORICO_T1 = [
+  'centro storico',
+  'rione',
+  'monti',
+  'trevi',
+  'colonna',
+  'campo marzio',
+  'ponte',
+  'parione',
+  'regola',
+  'sant eustachio',
+  "sant'eustachio",
+  'pigna',
+  'campitelli',
+  'sant angelo',
+  "sant'angelo",
+  'ripa',
+  'trastevere',
+  'borgo',
+  'esquilino',
+  'celio',
+  'testaccio',
+  'san saba',
+  'prati',
+  'ludovisi',
+  'sallustiano',
+  'castro pretorio',
+  'via giulia',
+  'via del boschetto',
+  'via del corso',
+  'corso vittorio',
+  'largo di torre argentina',
+  'piazza navona',
+  'campo de fiori',
+  "campo de' fiori",
+  'via veneto',
+  'via nazionale',
+  'via cavour',
 ];
+
+const ZONE_T2_NOVECENTO = [
+  'flaminio',
+  'parioli',
+  'pinciano',
+  'salario',
+  'trieste',
+  'nomentano',
+  'san lorenzo',
+  'tiburtino',
+  'prenestino',
+  'tuscolano',
+  'appio',
+  'ostiense',
+  'garbatella',
+  'marconi',
+  'portuense',
+  'gianicolense',
+  'monteverde',
+  'aurelio',
+  'delle vittorie',
+  'prati fiscali',
+  'africano',
+  'bologna',
+];
+
+const ZONE_T3_RECENTE = [
+  'eur',
+  'laurentino',
+  'torrino',
+  'spinaceto',
+  'cinecitta',
+  'cinecittà',
+  'don bosco',
+  'centocelle',
+  'torre spaccata',
+  'alessandrino',
+  'colli aniene',
+  'talenti',
+  'montesacro',
+  'conca d oro',
+  "conca d'oro",
+  'balduina',
+  'trionfale',
+  'primavalle',
+  'boccea',
+  'bravetta',
+  'pisana',
+  'magliana',
+  'corviale',
+  'ostia',
+  'lido di ostia',
+  'casal palocco',
+  'axa',
+  'infernetto',
+];
+
+function rilevaTessutoPrgDaLocalizzazione(params: {
+  testo: string;
+  lat: number;
+  lon: number;
+  address?: AddressDetails;
+}): EsitoPrgLocalizzazione {
+  const addr = params.address ?? {};
+  const haystack = [
+    params.testo,
+    addr.road,
+    addr.suburb,
+    addr.neighbourhood,
+    addr.quarter,
+    addr.city_district,
+    addr.borough,
+    addr.postcode,
+  ]
+    .filter(Boolean)
+    .join(' ')
+    .toLowerCase();
+
+  const cap = (addr.postcode ?? '').trim();
+  const isCapCentro = /^001(18|21|22|23|24|35|84|85|86|87)$/.test(cap);
+
+  if (isCapCentro || ZONE_CENTRO_STORICO_T1.some((k) => haystack.includes(k))) {
+    return {
+      tessuto: 'Sistema insediativo storico / Centro Storico (Municipio I)',
+      vincoloSuggerito: 'Soprintendenza Archeologia, Belle Arti e Paesaggio (D.Lgs. 42/2004)',
+      riferimentoNorma:
+        'NTA PRG Roma · Città Storica / Carta della Qualità (art. 12–16 / Tessuto T1)',
+    };
+  }
+
+  if (ZONE_T2_NOVECENTO.some((k) => haystack.includes(k))) {
+    return {
+      tessuto: 'T2 — Città consolidata di impianto novecentesco',
+      vincoloSuggerito: 'Vincolo Paesaggistico / PTPR Lazio',
+      riferimentoNorma: 'NTA PRG Roma · Tessuto T2 / Riscontro Carta della Qualità',
+    };
+  }
+
+  if (ZONE_T3_RECENTE.some((k) => haystack.includes(k))) {
+    return {
+      tessuto: 'T3 — Città consolidata di formazione recente',
+      riferimentoNorma: 'NTA PRG Roma · Tessuto T3 (Città Consolidata)',
+    };
+  }
+
+  const distCentro = Math.hypot(params.lat - ROMA_COORDS[0], params.lon - ROMA_COORDS[1]);
+  if (distCentro < 0.022) {
+    return {
+      tessuto: 'T1 — Città consolidata di impianto storico / ottocentesco',
+      vincoloSuggerito: 'Soprintendenza Archeologia, Belle Arti e Paesaggio (D.Lgs. 42/2004)',
+      riferimentoNorma: 'NTA PRG Roma · Tessuto T1 / Ambito Carta della Qualità',
+    };
+  }
+
+  return {
+    tessuto: 'T2 — Città consolidata di impianto novecentesco',
+    riferimentoNorma: 'NTA PRG Roma · Tessuto T2 (da confermare su elaborati PRG)',
+  };
+}
+
+function ricavaMunicipioDaIndirizzo(testo: string, address?: AddressDetails): string {
+  const hay = [
+    testo,
+    address?.suburb,
+    address?.neighbourhood,
+    address?.quarter,
+    address?.city_district,
+    address?.borough,
+  ]
+    .filter(Boolean)
+    .join(' ')
+    .toLowerCase();
+
+  if (
+    ZONE_CENTRO_STORICO_T1.some((k) => hay.includes(k)) ||
+    ['prati', 'testaccio', 'san saba', 'esquilino', 'trastevere'].some((k) => hay.includes(k))
+  ) {
+    return 'Municipio I';
+  }
+  if (['parioli', 'pinciano', 'salario', 'trieste', 'nomentano'].some((k) => hay.includes(k))) {
+    return 'Municipio II';
+  }
+  if (['montesacro', 'talenti', 'conca d oro', "conca d'oro"].some((k) => hay.includes(k))) {
+    return 'Municipio III';
+  }
+  if (['san lorenzo', 'tiburtino', 'colli aniene'].some((k) => hay.includes(k))) {
+    return 'Municipio IV';
+  }
+  if (['prenestino', 'centocelle', 'pigneto'].some((k) => hay.includes(k))) {
+    return 'Municipio V';
+  }
+  if (['tuscolano', 'appio', 'don bosco', 'cinecitta', 'cinecittà'].some((k) => hay.includes(k))) {
+    return 'Municipio VII';
+  }
+  if (['ostiense', 'garbatella', 'marconi'].some((k) => hay.includes(k))) {
+    return 'Municipio VIII';
+  }
+  if (['eur', 'laurentino', 'torrino', 'spinaceto'].some((k) => hay.includes(k))) {
+    return 'Municipio IX';
+  }
+  if (['ostia', 'lido di ostia', 'casal palocco', 'infernetto'].some((k) => hay.includes(k))) {
+    return 'Municipio X';
+  }
+  if (['monteverde', 'gianicolense', 'portuense', 'corviale'].some((k) => hay.includes(k))) {
+    return 'Municipio XII';
+  }
+  if (['aurelio', 'boccea'].some((k) => hay.includes(k))) {
+    return 'Municipio XIII';
+  }
+  if (['trionfale', 'balduina', 'primavalle'].some((k) => hay.includes(k))) {
+    return 'Municipio XIV';
+  }
+  if (['flaminio', 'delle vittorie'].some((k) => hay.includes(k))) {
+    return 'Municipio XV';
+  }
+  return 'Municipio I';
+}
 
 export function DueDiligence() {
   const attivaHook = (useAttiva?.() ?? {}) as { commessa?: any; commessaAttiva?: any };
@@ -7215,13 +7735,23 @@ export function DueDiligence() {
   const [indirizzo, setIndirizzo] = useState('');
   const [municipio, setMunicipio] = useState('Municipio I');
   const [datiCatastali, setDatiCatastali] = useState('');
-  const [titoloAbilitativo, setTitoloAbilitativo] = useState(TITOLI_ABILITATIVI_ROMA[0]);
-  const [tessutoPrg, setTessutoPrg] = useState(TESSUTI_PRG_ROMA[0]);
-  const [vincoloPaesaggistico, setVincoloPaesaggistico] = useState(VINCOLI_PRINCIPALI[1]);
+  const [titoloAbilitativo, setTitoloAbilitativo] = useState<string>(TITOLI_ABILITATIVI_ROMA[0]);
+  const [tessutoPrg, setTessutoPrg] = useState<string>(TESSUTI_PRG_ROMA[0]);
+  const [vincoloPaesaggistico, setVincoloPaesaggistico] = useState<string>(VINCOLI_PRINCIPALI[1]);
   const [statoLegittimo, setStatoLegittimo] = useState('In verifica su titoli pregressi e catasto');
   const [impresaEsecutrice, setImpresaEsecutrice] = useState('');
   const [noteTecniche, setNoteTecniche] = useState('');
   const [salvato, setSalvato] = useState(false);
+
+  const [coords, setCoords] = useState<[number, number]>(ROMA_COORDS);
+  const [zoom, setZoom] = useState<number>(16);
+  const [mapLabel, setMapLabel] = useState('Roma (coordinate di riferimento)');
+  const [riferimentoNorma, setRiferimentoNorma] = useState(
+    'NTA PRG Roma · Carta della Qualità (in attesa selezione indirizzo)'
+  );
+  const [loadingMap, setLoadingMap] = useState(false);
+  const [suggerimenti, setSuggerimenti] = useState<SuggerimentoIndirizzo[]>([]);
+  const [mostraSuggerimenti, setMostraSuggerimenti] = useState(false);
 
   useEffect(() => {
     if (!commessa) return;
@@ -7240,6 +7770,95 @@ export function DueDiligence() {
     setImpresaEsecutrice(commessa.impresaEsecutrice ?? '');
     setNoteTecniche(commessa.noteTecniche ?? commessa.noteDueDiligence ?? '');
   }, [commessa?.id]);
+
+  const applicaRiconoscimentoPrg = (
+    testoIndirizzo: string,
+    lat: number,
+    lon: number,
+    address?: AddressDetails
+  ) => {
+    const esito = rilevaTessutoPrgDaLocalizzazione({
+      testo: testoIndirizzo,
+      lat,
+      lon,
+      address,
+    });
+    setTessutoPrg(esito.tessuto);
+    setRiferimentoNorma(esito.riferimentoNorma);
+    setMunicipio(ricavaMunicipioDaIndirizzo(testoIndirizzo, address));
+    if (esito.vincoloSuggerito) {
+      setVincoloPaesaggistico(esito.vincoloSuggerito);
+    }
+  };
+
+  const cercaSuggerimentiIndirizzo = async (queryTesto: string) => {
+    const pulito = queryTesto.trim();
+    if (pulito.length < 3) {
+      setSuggerimenti([]);
+      return;
+    }
+
+    setLoadingMap(true);
+    try {
+      const queryCompleta = pulito.toLowerCase().includes('roma')
+        ? pulito
+        : `${pulito}, Roma, Italia`;
+      const url = `https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&limit=5&q=${encodeURIComponent(
+        queryCompleta
+      )}`;
+      const res = await fetch(url, { headers: { Accept: 'application/json' } });
+      if (!res.ok) throw new Error('Ricerca indirizzo non disponibile');
+      const items = (await res.json()) as SuggerimentoIndirizzo[];
+      const validi = Array.isArray(items)
+        ? items.filter((it) => it && it.lat && it.lon && it.display_name)
+        : [];
+      setSuggerimenti(validi);
+      if (validi.length > 0) {
+        const lat = parseFloat(validi[0].lat);
+        const lon = parseFloat(validi[0].lon);
+        if (Number.isFinite(lat) && Number.isFinite(lon)) {
+          setCoords([lat, lon]);
+          setMapLabel(pulito);
+          applicaRiconoscimentoPrg(pulito, lat, lon, validi[0].address);
+        }
+      } else {
+        applicaRiconoscimentoPrg(pulito, coords[0], coords[1]);
+      }
+    } catch {
+      setSuggerimenti([]);
+      applicaRiconoscimentoPrg(pulito, coords[0], coords[1]);
+    } finally {
+      setLoadingMap(false);
+    }
+  };
+
+  useEffect(() => {
+    const pulito = indirizzo.trim();
+    if (!pulito) {
+      setCoords(ROMA_COORDS);
+      setSuggerimenti([]);
+      setMapLabel('Roma (coordinate di riferimento)');
+      return;
+    }
+
+    const t = window.setTimeout(() => {
+      void cercaSuggerimentiIndirizzo(pulito);
+    }, 350);
+    return () => window.clearTimeout(t);
+  }, [indirizzo]);
+
+  const selezionaSuggerimento = (item: SuggerimentoIndirizzo) => {
+    const lat = parseFloat(item.lat);
+    const lon = parseFloat(item.lon);
+    const labelBreve = item.display_name.split(',').slice(0, 3).join(',').trim() || item.display_name;
+    setIndirizzo(labelBreve);
+    if (Number.isFinite(lat) && Number.isFinite(lon)) {
+      setCoords([lat, lon]);
+      setMapLabel(labelBreve);
+      applicaRiconoscimentoPrg(item.display_name, lat, lon, item.address);
+    }
+    setMostraSuggerimenti(false);
+  };
 
   if (!commessa) {
     return (
@@ -7266,7 +7885,7 @@ export function DueDiligence() {
     }));
   };
 
-  const handleSalva = (e: React.FormEvent) => {
+  const handleSalva = (e: FormEvent) => {
     e.preventDefault();
     applicaPatch({
       titolo: titoloProgetto.trim() || commessa.titolo,
@@ -7307,6 +7926,15 @@ export function DueDiligence() {
   };
 
   const codiceCommessa = commessa.codice ?? commessa.codiceCommessa ?? '';
+  const [lat, lon] = coords;
+  const delta = 0.0045 * Math.pow(2, 16 - zoom);
+  const bbox = `${(lon - delta * 1.4).toFixed(6)},${(lat - delta).toFixed(6)},${(
+    lon +
+    delta * 1.4
+  ).toFixed(6)},${(lat + delta).toFixed(6)}`;
+  const osmEmbedUrl = `https://www.openstreetmap.org/export/embed.html?bbox=${encodeURIComponent(
+    bbox
+  )}&layer=mapnik&marker=${lat.toFixed(6)}%2C${lon.toFixed(6)}`;
 
   return (
     <form onSubmit={handleSalva} className="space-y-4">
@@ -7352,14 +7980,75 @@ export function DueDiligence() {
       </header>
 
       <section className="bg-white rounded-xl border border-zinc-300 p-4 sm:p-5 space-y-4">
-        <div className="flex items-center gap-2 border-b border-zinc-200 pb-2.5">
-          <MapPin size={15} className="text-zinc-800" />
-          <h2 className="text-xs font-mono font-bold uppercase tracking-wider text-zinc-900">
-            Localizzazione &amp; Identificativi Catastali
-          </h2>
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200 pb-2.5">
+          <div className="flex items-center gap-2 min-w-0">
+            <MapPin size={15} className="text-zinc-900 shrink-0" />
+            <h2 className="text-xs font-mono font-bold uppercase tracking-wider text-zinc-900 truncate">
+              Mappa B/N · {mapLabel}
+            </h2>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setZoom((z) => Math.min(19, z + 1))}
+              title="Ingrandisci mappa"
+              className="inline-flex items-center justify-center rounded-lg border border-zinc-300 bg-white p-1.5 text-zinc-700 hover:bg-zinc-100"
+            >
+              <Plus size={12} />
+            </button>
+            <button
+              type="button"
+              onClick={() => setZoom((z) => Math.max(12, z - 1))}
+              title="Riduci zoom mappa"
+              className="inline-flex items-center justify-center rounded-lg border border-zinc-300 bg-white p-1.5 text-zinc-700 hover:bg-zinc-100"
+            >
+              <Minus size={12} />
+            </button>
+            <button
+              type="button"
+              onClick={() => void cercaSuggerimentiIndirizzo(indirizzo)}
+              disabled={loadingMap}
+              title="Cerca subito l'indirizzo, centra la mappa e aggiorna tessuto PRG / NTA"
+              className="inline-flex items-center gap-1 rounded-lg border border-zinc-300 bg-white px-2.5 py-1 text-[11px] font-medium text-zinc-700 hover:bg-zinc-100 disabled:opacity-50"
+            >
+              <RefreshCw size={12} className={loadingMap ? 'animate-spin' : ''} />
+              <span>Cerca &amp; centra</span>
+            </button>
+            <a
+              href={FORMAPS_URL}
+              target="_blank"
+              rel="noreferrer"
+              title="Apri ForMaps in una nuova scheda"
+              className="inline-flex items-center gap-1 rounded-lg border border-zinc-300 bg-white px-2.5 py-1 text-[11px] font-medium text-zinc-700 hover:bg-zinc-100"
+            >
+              <span>ForMaps</span>
+              <ExternalLink size={11} />
+            </a>
+          </div>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-12 gap-3 text-xs">
+        <div className="relative h-64 w-full rounded-xl border border-zinc-300 bg-zinc-200 overflow-hidden">
+          <iframe
+            title="Mappa in bianco e nero localizzazione commessa"
+            src={osmEmbedUrl}
+            className="h-full w-full border-0 grayscale contrast-125"
+            loading="lazy"
+          />
+          <div className="pointer-events-none absolute bottom-2 left-2 rounded-md bg-zinc-950/90 px-2.5 py-1 text-[10px] font-mono text-zinc-100">
+            B/N · Lat {lat.toFixed(5)} · Lon {lon.toFixed(5)} · Zoom {zoom}x
+          </div>
+        </div>
+
+        <div className="rounded-xl bg-zinc-50 border border-zinc-200 px-3.5 py-2.5 text-xs text-zinc-700 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <Sparkles size={14} className="text-zinc-800 shrink-0" />
+            <span className="truncate font-medium">{riferimentoNorma}</span>
+          </div>
+          <span className="text-[11px] font-mono text-zinc-500 shrink-0">{municipio}</span>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-12 gap-3 text-xs pt-1">
           <div className="md:col-span-6">
             <label className="block font-semibold text-zinc-700 mb-1">Titolo Intervento</label>
             <input
@@ -7393,14 +8082,50 @@ export function DueDiligence() {
             />
           </div>
 
-          <div className="md:col-span-8">
-            <label className="block font-semibold text-zinc-700 mb-1">Indirizzo Completo</label>
-            <input
-              type="text"
-              value={indirizzo}
-              onChange={(e) => setIndirizzo(e.target.value)}
-              className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-zinc-950 focus:outline-none focus:border-zinc-950"
-            />
+          <div className="md:col-span-8 relative">
+            <label className="block font-semibold text-zinc-700 mb-1">
+              Indirizzo Completo (ricerca e suggerimenti)
+            </label>
+            <div className="relative">
+              <input
+                type="text"
+                value={indirizzo}
+                onFocus={() => setMostraSuggerimenti(true)}
+                onChange={(e) => {
+                  setIndirizzo(e.target.value);
+                  setMostraSuggerimenti(true);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    void cercaSuggerimentiIndirizzo(indirizzo);
+                    setMostraSuggerimenti(true);
+                  }
+                }}
+                placeholder="Digita via e civico a Roma..."
+                className="w-full rounded-lg border border-zinc-300 pl-3 pr-8 py-2 text-zinc-950 focus:outline-none focus:border-zinc-950"
+              />
+              <Search
+                size={14}
+                className="text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+              />
+            </div>
+
+            {mostraSuggerimenti && suggerimenti.length > 0 && (
+              <div className="absolute z-20 mt-1 w-full rounded-xl border border-zinc-300 bg-white shadow-lg overflow-hidden">
+                {suggerimenti.map((item) => (
+                  <button
+                    key={String(item.place_id)}
+                    type="button"
+                    onClick={() => selezionaSuggerimento(item)}
+                    className="w-full text-left px-3 py-2 text-xs text-zinc-800 hover:bg-zinc-100 border-b last:border-b-0 border-zinc-100 flex items-start gap-2"
+                  >
+                    <MapPin size={13} className="text-zinc-500 shrink-0 mt-0.5" />
+                    <span className="line-clamp-2">{item.display_name}</span>
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
           <div className="md:col-span-4">
@@ -7442,7 +8167,7 @@ export function DueDiligence() {
 
           <div>
             <label className="block font-semibold text-zinc-700 mb-1">
-              Tessuto / Sistema PRG Roma
+              Tessuto / Sistema PRG Roma (auto da localizzazione)
             </label>
             <select
               value={tessutoPrg}
@@ -7512,7 +8237,9 @@ export function DueDiligence() {
   );
 }
 
-=== src/modules/GeneratoreLisp.tsx ===
+================================================================================
+FILE: src/modules/GeneratoreLisp.tsx
+================================================================================
 import { useMemo, useState } from 'react';
 import { Copy, Check, Download, SlidersHorizontal, Terminal } from 'lucide-react';
 import { useStore, useAttiva, EMPTY_VANI } from '@/lib/store';
@@ -7786,7 +8513,9 @@ ${vaniComment}
   );
 }
 
-=== src/modules/Impianti.tsx ===
+================================================================================
+FILE: src/modules/Impianti.tsx
+================================================================================
 import { useMemo, useState } from 'react';
 import { Zap, Flame, ShieldCheck, CheckCircle2, AlertTriangle } from 'lucide-react';
 import { useStore, useAttiva, EMPTY_VANI } from '@/lib/store';
@@ -8056,5 +8785,116 @@ export function Impianti() {
   );
 }
 
-=== src/vite-env.d.ts ===
+================================================================================
+FILE: src/vite-env.d.ts
+================================================================================
 /// <reference types="vite/client" />
+
+
+================================================================================
+FILE: tailwind.config.js
+================================================================================
+/** @type {import('tailwindcss').Config} */
+export default {
+  content: ['./index.html', './src/**/*.{js,ts,jsx,tsx}'],
+  theme: {
+    extend: {},
+  },
+  plugins: [],
+};
+
+
+================================================================================
+FILE: tsconfig.app.json
+================================================================================
+{
+  "compilerOptions": {
+    "target": "ES2020",
+    "useDefineForClassFields": true,
+    "lib": ["ES2020", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "skipLibCheck": true,
+
+    /* Bundler mode */
+    "moduleResolution": "bundler",
+    "allowImportingTsExtensions": true,
+    "isolatedModules": true,
+    "moduleDetection": "force",
+    "noEmit": true,
+    "jsx": "react-jsx",
+
+    /* Path alias — depth-invariant imports for src (@/foo === src/foo from any file) */
+    "baseUrl": ".",
+    "paths": {
+      "@/*": ["src/*"]
+    },
+
+    /* Linting */
+    "strict": true,
+    "noUnusedLocals": false,
+    "noUnusedParameters": false,
+    "noFallthroughCasesInSwitch": true
+  },
+  "include": ["src"]
+}
+
+
+================================================================================
+FILE: tsconfig.json
+================================================================================
+{
+  "files": [],
+  "references": [
+    { "path": "./tsconfig.app.json" },
+    { "path": "./tsconfig.node.json" }
+  ]
+}
+
+
+================================================================================
+FILE: tsconfig.node.json
+================================================================================
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2023"],
+    "module": "ESNext",
+    "skipLibCheck": true,
+
+    /* Bundler mode */
+    "moduleResolution": "bundler",
+    "allowImportingTsExtensions": true,
+    "isolatedModules": true,
+    "moduleDetection": "force",
+    "noEmit": true,
+
+    /* Linting */
+    "strict": true,
+    "noUnusedLocals": false,
+    "noUnusedParameters": false,
+    "noFallthroughCasesInSwitch": true
+  },
+  "include": ["vite.config.ts"]
+}
+
+
+================================================================================
+FILE: vite.config.ts
+================================================================================
+import { defineConfig } from 'vite';
+import react from '@vitejs/plugin-react';
+import { fileURLToPath, URL } from 'node:url';
+
+// https://vitejs.dev/config/
+export default defineConfig({
+  plugins: [react()],
+  resolve: {
+    alias: {
+      '@': fileURLToPath(new URL('./src', import.meta.url)),
+    },
+  },
+  optimizeDeps: {
+    exclude: ['lucide-react'],
+  },
+});
+

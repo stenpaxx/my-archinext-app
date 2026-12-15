@@ -7,6 +7,35 @@ import {
   type VerificaRAI,
 } from './normalizers';
 
+const UUID_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+function toDeterministicUuid(rawId: string, namespace = 'archinext'): string {
+  const clean = String(rawId || '').trim();
+  if (UUID_REGEX.test(clean)) return clean.toLowerCase();
+
+  const source = `${namespace}:${clean || 'default'}`;
+  const hashes = [0x811c9dc5, 0x01000193, 0x9e3779b9, 0x85ebca6b];
+
+  for (let i = 0; i < source.length; i += 1) {
+    const code = source.charCodeAt(i);
+    for (let h = 0; h < 4; h += 1) {
+      hashes[h] ^= code + h * 17;
+      hashes[h] = Math.imul(hashes[h], 0x01000193) >>> 0;
+    }
+  }
+
+  const hex = hashes.map((n) => n.toString(16).padStart(8, '0')).join('');
+  const part1 = hex.slice(0, 8);
+  const part2 = hex.slice(8, 12);
+  const part3 = `4${hex.slice(13, 16)}`;
+  const variantNibble = ((parseInt(hex[16], 16) & 0x3) | 0x8).toString(16);
+  const part4 = `${variantNibble}${hex.slice(17, 20)}`;
+  const part5 = hex.slice(20, 32);
+
+  return `${part1}-${part2}-${part3}-${part4}-${part5}`;
+}
+
 export async function caricaDaSupabase(): Promise<Commessa[]> {
   try {
     const { data: authData, error: authErr } = await supabase.auth.getUser();
@@ -21,7 +50,7 @@ export async function caricaDaSupabase(): Promise<Commessa[]> {
 
     if (errCommesse || !commesseRows) {
       if (!isSupabaseNetworkError(errCommesse)) {
-        console.error('Errore caricamento commesse Supabase:', errCommesse);
+        console.warn('Caricamento commesse Supabase non disponibile:', errCommesse?.message);
       }
       return [];
     }
@@ -38,10 +67,10 @@ export async function caricaDaSupabase(): Promise<Commessa[]> {
     ]);
 
     if (errRaiRead && !isSupabaseNetworkError(errRaiRead)) {
-      console.error('Errore lettura verifiche RAI Supabase:', errRaiRead);
+      console.warn('Lettura verifiche RAI Supabase:', errRaiRead.message);
     }
     if (errVociRead && !isSupabaseNetworkError(errVociRead)) {
-      console.error('Errore lettura voci computo Supabase:', errVociRead);
+      console.warn('Lettura voci computo Supabase:', errVociRead.message);
     }
 
     return commesseRows.map((r: any): Commessa => {
@@ -101,7 +130,7 @@ export async function caricaDaSupabase(): Promise<Commessa[]> {
     });
   } catch (err) {
     if (!isSupabaseNetworkError(err)) {
-      console.error('Errore imprevisto caricamento Supabase:', err);
+      console.warn('Errore imprevisto caricamento Supabase:', err);
     }
     return [];
   }
@@ -117,24 +146,32 @@ export async function sincronizzaCommessaSuSupabase(
     if (authErr || !authData?.user) return false;
     const user = authData.user;
 
+    const commessaDbId = toDeterministicUuid(commessa.id, `commessa-${user.id}`);
+
+    const vincoliSerializzati = serializzaVincoliEDettagli(
+      Boolean(commessa.vincoloSoprintendenza),
+      commessa.dettagliProcedimento
+    );
+    const vincoliNoteTesto =
+      typeof vincoliSerializzati === 'string'
+        ? vincoliSerializzati
+        : JSON.stringify(vincoliSerializzati);
+
     const payloadCommessa = {
-      id: commessa.id,
+      id: commessaDbId,
       user_id: user.id,
-      codice_commessa: commessa.codiceCommessa,
-      titolo: commessa.titolo,
-      committente: commessa.committente,
-      indirizzo: commessa.indirizzo,
-      municipio: commessa.municipio,
-      foglio: commessa.foglio,
-      particella: commessa.particella,
-      subalterno: commessa.subalterno,
-      categoria_catastale: commessa.categoriaCatastale,
-      zona_ntc: commessa.zonaNTC,
-      vincoli_note: serializzaVincoliEDettagli(
-        Boolean(commessa.vincoloSoprintendenza),
-        commessa.dettagliProcedimento
-      ),
-      stato: commessa.stato,
+      codice_commessa: commessa.codiceCommessa || '',
+      titolo: commessa.titolo || 'Nuova Commessa',
+      committente: commessa.committente || '',
+      indirizzo: commessa.indirizzo || '',
+      municipio: commessa.municipio || 'Municipio I',
+      foglio: commessa.foglio || '',
+      particella: commessa.particella || '',
+      subalterno: commessa.subalterno || '',
+      categoria_catastale: commessa.categoriaCatastale || 'A/2',
+      zona_ntc: commessa.zonaNTC || 'ZONA_3',
+      vincoli_note: vincoliNoteTesto,
+      stato: commessa.stato || 'In Corso',
       updated_at: new Date().toISOString(),
     };
 
@@ -143,10 +180,34 @@ export async function sincronizzaCommessaSuSupabase(
       .upsert(payloadCommessa, { onConflict: 'id' });
 
     if (errUpsert) {
-      if (!isSupabaseNetworkError(errUpsert)) {
-        console.error('Errore salvataggio commessa Supabase:', errUpsert);
+      // Fallback se on_conflict=id non è supportato sullo schema tabella
+      const { data: esistente } = await supabase
+        .from('commesse')
+        .select('id')
+        .eq('id', commessaDbId)
+        .maybeSingle();
+
+      if (esistente?.id) {
+        const { id: _ignoreId, ...campiAggiornamento } = payloadCommessa;
+        const { error: errUpdate } = await supabase
+          .from('commesse')
+          .update(campiAggiornamento)
+          .eq('id', commessaDbId);
+        if (errUpdate) {
+          if (!isSupabaseNetworkError(errUpdate)) {
+            console.warn('Salvataggio Supabase saltato (modalità locale attiva):', errUpdate.message);
+          }
+          return false;
+        }
+      } else {
+        const { error: errInsert } = await supabase.from('commesse').insert(payloadCommessa);
+        if (errInsert) {
+          if (!isSupabaseNetworkError(errInsert)) {
+            console.warn('Inserimento Supabase saltato (modalità locale attiva):', errInsert.message);
+          }
+          return false;
+        }
       }
-      return false;
     }
 
     const raiFonte: VerificaRAI[] =
@@ -154,7 +215,7 @@ export async function sincronizzaCommessaSuSupabase(
         ? commessa.verificheRAI
         : Array.isArray(vaniOverride)
           ? vaniOverride.map((v: any, i: number) => ({
-              id: v?.id ?? `${commessa.id}-rai-${i}`,
+              id: v?.id ?? `${commessaDbId}-rai-${i}`,
               nomeVano: v?.nomeVano ?? v?.nome ?? `Vano ${i + 1}`,
               destinazione: v?.destinazione ?? 'Soggiorno',
               superficieUtile: Number(
@@ -170,9 +231,9 @@ export async function sincronizzaCommessaSuSupabase(
           : [];
 
     if (raiFonte.length > 0) {
-      const raiPayload = raiFonte.map((v) => ({
-        id: v.id,
-        commessa_id: commessa.id,
+      const raiPayload = raiFonte.map((v, idx) => ({
+        id: toDeterministicUuid(String(v.id || `${commessaDbId}-rai-${idx}`), 'rai'),
+        commessa_id: commessaDbId,
         nome_vano: v.nomeVano,
         destinazione: v.destinazione,
         superficie_utile: v.superficieUtile,
@@ -187,7 +248,7 @@ export async function sincronizzaCommessaSuSupabase(
         .upsert(raiPayload, { onConflict: 'id' });
       if (errRaiUpsert) {
         if (!isSupabaseNetworkError(errRaiUpsert)) {
-          console.error('Errore salvataggio verifiche RAI:', errRaiUpsert);
+          console.warn('Sync verifiche RAI:', errRaiUpsert.message);
         }
         return false;
       }
@@ -196,18 +257,18 @@ export async function sincronizzaCommessaSuSupabase(
       const { error: errRaiCleanup } = await supabase
         .from('verifiche_rai')
         .delete()
-        .eq('commessa_id', commessa.id)
+        .eq('commessa_id', commessaDbId)
         .not('id', 'in', `(${idsAttivi.map((id) => `"${id}"`).join(',')})`);
       if (errRaiCleanup && !isSupabaseNetworkError(errRaiCleanup)) {
-        console.error('Errore pulizia verifiche RAI rimosse:', errRaiCleanup);
+        console.warn('Pulizia verifiche RAI:', errRaiCleanup.message);
       }
     } else if (Array.isArray(commessa.verificheRAI)) {
       const { error: errRaiDeleteAll } = await supabase
         .from('verifiche_rai')
         .delete()
-        .eq('commessa_id', commessa.id);
+        .eq('commessa_id', commessaDbId);
       if (errRaiDeleteAll && !isSupabaseNetworkError(errRaiDeleteAll)) {
-        console.error('Errore rimozione verifiche RAI:', errRaiDeleteAll);
+        console.warn('Rimozione verifiche RAI:', errRaiDeleteAll.message);
       }
     }
 
@@ -219,11 +280,11 @@ export async function sincronizzaCommessaSuSupabase(
           : [];
 
     if (vociFonte.length > 0) {
-      const vociPayload = vociFonte.map((rawVoce) => {
+      const vociPayload = vociFonte.map((rawVoce, idx) => {
         const vc = normalizzaVoceComputo(rawVoce);
         return {
-          id: vc.id,
-          commessa_id: commessa.id,
+          id: toDeterministicUuid(String(vc.id || `${commessaDbId}-voce-${idx}`), 'voce'),
+          commessa_id: commessaDbId,
           codice_prezzario: vc.codicePrezzario || vc.codice,
           categoria_wbs: vc.wbs || vc.categoria,
           descrizione: vc.descrizione,
@@ -241,7 +302,7 @@ export async function sincronizzaCommessaSuSupabase(
         .upsert(vociPayload, { onConflict: 'id' });
       if (errVociUpsert) {
         if (!isSupabaseNetworkError(errVociUpsert)) {
-          console.error('Errore salvataggio voci computo:', errVociUpsert);
+          console.warn('Sync voci computo:', errVociUpsert.message);
         }
         return false;
       }
@@ -250,25 +311,25 @@ export async function sincronizzaCommessaSuSupabase(
       const { error: errVociCleanup } = await supabase
         .from('voci_computo')
         .delete()
-        .eq('commessa_id', commessa.id)
+        .eq('commessa_id', commessaDbId)
         .not('id', 'in', `(${idsVociAttive.map((id) => `"${id}"`).join(',')})`);
       if (errVociCleanup && !isSupabaseNetworkError(errVociCleanup)) {
-        console.error('Errore pulizia voci computo rimosse:', errVociCleanup);
+        console.warn('Pulizia voci computo:', errVociCleanup.message);
       }
     } else if (Array.isArray(commessa.vociComputo)) {
       const { error: errVociDeleteAll } = await supabase
         .from('voci_computo')
         .delete()
-        .eq('commessa_id', commessa.id);
+        .eq('commessa_id', commessaDbId);
       if (errVociDeleteAll && !isSupabaseNetworkError(errVociDeleteAll)) {
-        console.error('Errore rimozione voci computo:', errVociDeleteAll);
+        console.warn('Rimozione voci computo:', errVociDeleteAll.message);
       }
     }
 
     return true;
   } catch (err) {
     if (!isSupabaseNetworkError(err)) {
-      console.error('Errore imprevisto sincronizzazione Supabase:', err);
+      console.warn('Sincronizzazione Supabase non completata:', err);
     }
     return false;
   }
