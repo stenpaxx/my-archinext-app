@@ -1,4 +1,13 @@
-import type { Vano, VoceComputo } from './types';
+import type { VoceComputo } from './normalizers';
+
+// Vano minimo necessario al calcolo economico (serve solo la superficie)
+export interface Vano {
+  superficie?: number | string;
+  [chiave: string]: unknown;
+}
+
+// Voce di computo con i campi alternativi usati dal calcolo (prezzo, sicurezza)
+type VoceEconomica = Partial<VoceComputo> & { prezzo?: number };
 
 export interface RiepilogoEconomico {
   modalita: 'computo' | 'stima' | 'vuoto';
@@ -13,7 +22,7 @@ const PARAMETRO_LAVORI_MQ = 280; // €/mq stima preliminare ristrutturazione le
 const PARAMETRO_SICUREZZA_MQ = 25; // €/mq stima preliminare oneri sicurezza
 
 export function calcolaRiepilogoEconomico(
-  voci: VoceComputo[] = [],
+  voci: VoceEconomica[] = [],
   vani: Vano[] = []
 ): RiepilogoEconomico {
   const superficieTotale = vani.reduce((acc, v) => acc + (Number(v.superficie) || 0), 0);
