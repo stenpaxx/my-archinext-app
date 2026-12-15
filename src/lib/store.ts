@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import {
@@ -70,7 +71,10 @@ function normalizzaSteps(raw: unknown): StepList {
   return Array.from({ length: 6 }, (_, idx) => Boolean(arr[idx] ?? false));
 }
 
-function normalizzaCommessa(raw: Partial<Commessa> & Record<string, unknown>, idx = 0): Commessa {
+function normalizzaCommessa(
+  raw: Partial<Commessa> & Record<string, unknown>,
+  idx = 0
+): Commessa {
   const id = String(raw.id || `commessa-${Date.now()}-${idx}`);
   const codiceCommessa = String(
     raw.codiceCommessa ||
@@ -101,10 +105,10 @@ export const useAppStore = create<AppState>()(
         [commessaIniziale.id]: [...EMPTY_STEPS],
       },
       vani: {
-        [commessaIniziale.id]: [],
+        [commessaIniziale.id]: EMPTY_VANI,
       },
       voci: {
-        [commessaIniziale.id]: [],
+        [commessaIniziale.id]: EMPTY_VOCI,
       },
       isSyncing: false,
 
@@ -117,7 +121,10 @@ export const useAppStore = create<AppState>()(
             commessaAttiva: trovata,
             attivaId: trovata ? trovata.id : '',
             steps: trovata
-              ? { ...state.steps, [trovata.id]: normalizzaSteps(state.steps?.[trovata.id]) }
+              ? {
+                  ...state.steps,
+                  [trovata.id]: normalizzaSteps(state.steps?.[trovata.id]),
+                }
               : state.steps,
           };
         }),
@@ -138,11 +145,11 @@ export const useAppStore = create<AppState>()(
             },
             vani: {
               ...state.vani,
-              [creata.id]: [],
+              [creata.id]: EMPTY_VANI,
             },
             voci: {
               ...state.voci,
-              [creata.id]: [],
+              [creata.id]: EMPTY_VOCI,
             },
           };
         }),
@@ -384,8 +391,8 @@ export const useAppStore = create<AppState>()(
         try {
           const ok = await sincronizzaCommessaSuSupabase(
             attiva,
-            state.vani?.[attiva.id] ?? [],
-            state.voci?.[attiva.id] ?? []
+            state.vani?.[attiva.id] ?? EMPTY_VANI,
+            state.voci?.[attiva.id] ?? EMPTY_VOCI
           );
           return Boolean(ok);
         } finally {
@@ -411,9 +418,22 @@ export const useAppStore = create<AppState>()(
 export const useStore = useAppStore;
 
 export function useAttiva() {
-  const commessaAttiva = useAppStore(
-    (s) => s.commessaAttiva || s.commesse.find((c) => c.id === s.attivaId) || null
-  );
+  const commessaAttiva = useAppStore((s) => s.commessaAttiva);
+  const commesse = useAppStore((s) => s.commesse);
+  const attivaId = useAppStore((s) => s.attivaId);
   const aggiornaCommessa = useAppStore((s) => s.aggiornaCommessa);
-  return { commessaAttiva, commessa: commessaAttiva, aggiornaCommessa };
+
+  const commessaRisolta = useMemo(
+    () => commessaAttiva || commesse.find((c) => c.id === attivaId) || null,
+    [commessaAttiva, commesse, attivaId]
+  );
+
+  return useMemo(
+    () => ({
+      commessaAttiva: commessaRisolta,
+      commessa: commessaRisolta,
+      aggiornaCommessa,
+    }),
+    [commessaRisolta, aggiornaCommessa]
+  );
 }

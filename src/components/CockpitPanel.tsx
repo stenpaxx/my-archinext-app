@@ -28,6 +28,8 @@ const STEP_LABELS = [
   '6. Relazione SUET',
 ] as const;
 
+const EMPTY_ARRAY: any[] = [];
+
 const NUMERO_VANI_STIMA_PREDEFINITO = 7;
 const SUPERFICIE_MQ_STIMA_PREDEFINITA = 72.8;
 const TARIFFA_MQ_STIMA_PREDEFINITA = 305;
@@ -68,7 +70,7 @@ const extractVociArray = (raw: unknown): any[] => {
       if (Array.isArray(obj[key])) return obj[key] as any[];
     }
   }
-  return [];
+  return EMPTY_ARRAY;
 };
 
 const getVoceImporto = (v: any): number => {
@@ -103,40 +105,37 @@ const isVoceSicurezza = (v: any): boolean => {
 };
 
 export function CockpitPanel({ activeSection, onSelectSection }: CockpitPanelProps) {
-  const attivaHook = (useAttiva?.() ?? {}) as { commessa?: any; commessaAttiva?: any };
-  const commessa = attivaHook.commessa ?? attivaHook.commessaAttiva ?? null;
+  const attivaRaw = useAttiva?.();
+  const commessa = useMemo(() => {
+    if (!attivaRaw || typeof attivaRaw !== 'object') return null;
+    const obj = attivaRaw as { commessa?: any; commessaAttiva?: any; id?: string };
+    if (obj.commessa) return obj.commessa;
+    if (obj.commessaAttiva) return obj.commessaAttiva;
+    if (obj.id) return obj;
+    return null;
+  }, [attivaRaw]);
 
-  const vaniRaw = useStore((s: any) => {
-    if (!commessa) return [];
-    const perCommessa = s?.vani?.[commessa.id];
-    if (Array.isArray(perCommessa) && perCommessa.length > 0) return perCommessa;
-    if (Array.isArray(commessa?.vani) && commessa.vani.length > 0) return commessa.vani;
-    return Array.isArray(perCommessa) ? perCommessa : [];
-  });
+  const commessaId = commessa?.id ?? '';
 
-  const vociRaw = useStore((s: any) => {
-    if (!commessa) return [];
-    const sources = [
-      s?.voci?.[commessa.id],
-      s?.vociComputo?.[commessa.id],
-      s?.computo?.[commessa.id],
-      commessa?.vociComputo,
-      commessa?.voci,
-    ];
-    for (const src of sources) {
-      const arr = extractVociArray(src);
-      if (arr.length > 0) return arr;
-    }
-    return [];
-  });
-
+  // Selettori Zustand puri con riferimenti stabili (niente array/oggetti nuovi inline)
+  const vaniPerCommessa = useStore((s: any) =>
+    commessaId ? s?.vani?.[commessaId] : undefined
+  );
+  const vociPerCommessa = useStore((s: any) =>
+    commessaId ? s?.voci?.[commessaId] : undefined
+  );
+  const vociComputoPerCommessa = useStore((s: any) =>
+    commessaId ? s?.vociComputo?.[commessaId] : undefined
+  );
+  const computoPerCommessa = useStore((s: any) =>
+    commessaId ? s?.computo?.[commessaId] : undefined
+  );
   const rawSteps = useStore((s: any) => {
-    if (!commessa) return undefined;
+    if (!commessaId) return undefined;
     return (
-      s?.steps?.[commessa.id] ??
-      s?.stepCompletati?.[commessa.id] ??
-      s?.statoStep?.[commessa.id] ??
-      commessa?.steps
+      s?.steps?.[commessaId] ??
+      s?.stepCompletati?.[commessaId] ??
+      s?.statoStep?.[commessaId]
     );
   });
 
@@ -168,8 +167,32 @@ export function CockpitPanel({ activeSection, onSelectSection }: CockpitPanelPro
     setEditingDD(false);
   }, [commessa?.id]);
 
-  const vaniList = Array.isArray(vaniRaw) ? vaniRaw : [];
-  const vociList = Array.isArray(vociRaw) ? vociRaw : [];
+  const vaniList = useMemo(() => {
+    if (Array.isArray(vaniPerCommessa) && vaniPerCommessa.length > 0) return vaniPerCommessa;
+    if (Array.isArray(commessa?.vani) && commessa.vani.length > 0) return commessa.vani;
+    return EMPTY_ARRAY;
+  }, [vaniPerCommessa, commessa?.vani]);
+
+  const vociList = useMemo(() => {
+    const sources = [
+      vociPerCommessa,
+      vociComputoPerCommessa,
+      computoPerCommessa,
+      commessa?.vociComputo,
+      commessa?.voci,
+    ];
+    for (const src of sources) {
+      const arr = extractVociArray(src);
+      if (arr.length > 0) return arr;
+    }
+    return EMPTY_ARRAY;
+  }, [
+    vociPerCommessa,
+    vociComputoPerCommessa,
+    computoPerCommessa,
+    commessa?.vociComputo,
+    commessa?.voci,
+  ]);
 
   const mqCalcolatiDaVani = useMemo(
     () =>
@@ -220,9 +243,11 @@ export function CockpitPanel({ activeSection, onSelectSection }: CockpitPanelPro
     };
   }, [vociList]);
 
+  const effectiveSteps = rawSteps ?? commessa?.steps;
+
   const stepsStatus = useMemo(
-    () => Array.from({ length: 6 }, (_, idx) => Boolean(rawSteps?.[idx])),
-    [rawSteps]
+    () => Array.from({ length: 6 }, (_, idx) => Boolean(effectiveSteps?.[idx])),
+    [effectiveSteps]
   );
 
   if (!commessa) {
@@ -504,7 +529,7 @@ export function CockpitPanel({ activeSection, onSelectSection }: CockpitPanelPro
         <div className="pt-1">
           <button
             type="button"
-            onClick={() => goTo('bozze')}
+            onClick={() => goTo('bozze' as SectionId)}
             title="Apri la Relazione SUET per preparare e verificare la bozza di asseverazione"
             className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 px-3.5 py-2.5 text-xs font-semibold text-white transition-colors"
           >
