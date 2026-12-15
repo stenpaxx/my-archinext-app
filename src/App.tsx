@@ -3,7 +3,30 @@ import { Menu, Save, RotateCcw } from 'lucide-react';
 import { Sidebar, type SectionId } from '@/components/Sidebar';
 import { CockpitPanel } from '@/components/CockpitPanel';
 import { useStore, useAttiva } from '@/lib/store';
-import Computo from '@/modules/Computo';
+
+const NUMERO_PER_SEZIONE: Record<SectionId, number> = {
+  'due-diligence': 1,
+  'audit-rai': 2,
+  abachi: 3,
+  computo: 4,
+  cronoprogramma: 5,
+  'relazione-suet': 6,
+  impianti: 6,
+  documenti: 6,
+  autolisp: 6,
+};
+
+const TITOLO_PER_SEZIONE: Record<SectionId, string> = {
+  'due-diligence': '1 · Due Diligence & PRG',
+  'audit-rai': '2 · Audit & RAI',
+  abachi: '3 · Abachi Vani & Infissi',
+  computo: '4 · Computo Metrico',
+  cronoprogramma: '5 · Cronoprogramma',
+  'relazione-suet': '6 · Relazione SUET',
+  impianti: 'Impianti CEI 64-8 / DM 37',
+  documenti: 'Cassetto Documentale',
+  autolisp: 'AutoLISP CAD · Gialli/Rossi',
+};
 
 export function App() {
   const [section, setSection] = useState<SectionId>('due-diligence');
@@ -34,6 +57,8 @@ export function App() {
     window.setTimeout(() => setSavedNotice(false), 2000);
   };
 
+  const stepCorrenteNumero = NUMERO_PER_SEZIONE[section] ?? 1;
+
   return (
     <div className="min-h-screen flex bg-slate-100 text-slate-900">
       <Sidebar
@@ -58,7 +83,10 @@ export function App() {
               <Menu className="w-4 h-4" />
             </button>
             <div className="truncate text-sm font-medium text-slate-800">
-              MY ARCHINEXT · {commessaAttiva ? commessaAttiva.titolo : 'Nessuna commessa attiva'}
+              MY ARCHINEXT · Step {stepCorrenteNumero}/6 ·{' '}
+              {commessaAttiva
+                ? commessaAttiva.titolo
+                : 'Nessuna commessa attiva'}
             </div>
           </div>
 
@@ -92,16 +120,32 @@ export function App() {
               <div className="rounded-xl border border-slate-200 bg-white p-6 text-sm text-slate-600">
                 Nessuna commessa attiva. Seleziona o crea una commessa dalla barra laterale.
               </div>
-            ) : section === 'computo' ? (
-              <Computo />
             ) : (
-              <div className="rounded-xl border border-slate-200 bg-white p-6 space-y-2">
-                <h2 className="text-base font-semibold text-slate-900">
-                  {commessaAttiva.titolo}
-                </h2>
-                <p className="text-sm text-slate-600">
-                  Sezione attiva: <strong className="text-slate-900">{section}</strong>
-                </p>
+              <div className="rounded-xl border border-slate-200 bg-white p-6 space-y-4">
+                <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                  <div>
+                    <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                      Step {stepCorrenteNumero} di 6
+                    </p>
+                    <h2 className="text-base font-semibold text-slate-900">
+                      {TITOLO_PER_SEZIONE[section]}
+                    </h2>
+                  </div>
+                  <span className="rounded-md bg-slate-100 px-2.5 py-1 text-xs font-mono text-slate-700">
+                    {commessaAttiva.codiceCommessa ?? commessaAttiva.codice ?? commessaAttiva.id}
+                  </span>
+                </div>
+
+                <div className="space-y-1 text-sm text-slate-700">
+                  <p>
+                    <strong>Commessa:</strong> {commessaAttiva.titolo}
+                  </p>
+                  {commessaAttiva.indirizzo && (
+                    <p>
+                      <strong>Indirizzo:</strong> {commessaAttiva.indirizzo}
+                    </p>
+                  )}
+                </div>
               </div>
             )}
           </section>

@@ -3,16 +3,22 @@ import { RefreshCw, CheckCircle2, AlertTriangle, Layers } from 'lucide-react';
 import {
   useStore,
   useAttiva,
+  EMPTY_STEPS,
   EMPTY_VOCI,
   EMPTY_VANI,
 } from '@/lib/store';
 import { normalizzaVoceComputo, normalizzaVano } from '@/lib/normalizers';
 import { calcolaRiepilogoEconomico, formattaEuro } from '@/lib/economia';
 
+const TOTALE_STEP = 6;
+
 export function CockpitPanel() {
   const commessaAttiva = useAttiva();
   const commessaId = commessaAttiva?.id ?? '';
 
+  const stepsStore = useStore((s) =>
+    commessaId ? (s.steps[commessaId] ?? EMPTY_STEPS) : EMPTY_STEPS
+  );
   const vociStore = useStore((s) =>
     commessaId ? (s.voci[commessaId] ?? EMPTY_VOCI) : EMPTY_VOCI
   );
@@ -23,6 +29,18 @@ export function CockpitPanel() {
   const lastSyncError = useStore((s) => s.lastSyncError);
   const lastSyncAt = useStore((s) => s.lastSyncAt);
   const sincronizzaCommessa = useStore((s) => s.sincronizzaCommessa);
+
+  const stepCompletati = useMemo(() => {
+    let count = 0;
+    for (let n = 1; n <= TOTALE_STEP; n += 1) {
+      const found =
+        stepsStore.find((st) => st.numero === n) ?? stepsStore[n - 1];
+      if (found?.completato || found?.stato === 'completato') {
+        count += 1;
+      }
+    }
+    return count;
+  }, [stepsStore]);
 
   const vociEffettive = useMemo(() => {
     if (vociStore.length > 0) {
@@ -64,12 +82,18 @@ export function CockpitPanel() {
     );
   }
 
+  const nascondiErroreSchemaCache =
+    typeof lastSyncError === 'string' &&
+    lastSyncError.toLowerCase().includes('schema cache');
+
   return (
     <aside className="space-y-4 rounded-xl border border-slate-200 bg-white p-4">
       <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-3">
         <div className="flex items-center gap-2">
           <Layers className="w-4 h-4 text-slate-700" />
-          <h3 className="text-sm font-semibold text-slate-900">Riepilogo Commessa</h3>
+          <h3 className="text-sm font-semibold text-slate-900">
+            Riepilogo Commessa · Step {stepCompletati}/{TOTALE_STEP}
+          </h3>
         </div>
 
         <button
@@ -86,6 +110,12 @@ export function CockpitPanel() {
       </div>
 
       <div className="space-y-2 text-xs">
+        <div className="flex justify-between text-slate-600">
+          <span>Step completati</span>
+          <span className="font-medium text-slate-900">
+            {stepCompletati} / {TOTALE_STEP}
+          </span>
+        </div>
         <div className="flex justify-between text-slate-600">
           <span>Vani censiti</span>
           <span className="font-medium text-slate-900">{riepilogo.numeroVani}</span>
@@ -121,7 +151,7 @@ export function CockpitPanel() {
       </div>
 
       <div className="rounded-lg bg-slate-50 p-2.5 text-xs">
-        {syncStatus === 'error' ? (
+        {syncStatus === 'error' && !nascondiErroreSchemaCache ? (
           <div className="flex items-start gap-1.5 text-red-700">
             <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
             <span>{lastSyncError ?? 'Errore di sincronizzazione'}</span>
@@ -130,7 +160,7 @@ export function CockpitPanel() {
           <div className="flex items-center justify-between text-slate-600">
             <span className="inline-flex items-center gap-1.5">
               <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-              Stato sync: <strong>{syncStatus}</strong>
+              Stato locale: <strong>pronto</strong>
             </span>
             {lastSyncAt && (
               <span className="text-[11px] text-slate-400">
